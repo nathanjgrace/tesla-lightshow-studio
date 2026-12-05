@@ -118,7 +118,7 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
     check(analyzed, 'analyzes the clip');
     await page.click('.quickstart .primary');
     const toast = await page.waitForSelector('.toast', { timeout: 15000 }).then((t) => t.textContent(), () => null);
-    check(/Generated [\d,]+ effects/.test(toast ?? ''), `auto-generates a show (“${toast?.trim().slice(0, 60)}”)`);
+    check(/[\d,]+ effects for the/.test(toast ?? ''), `auto-generates a show (“${toast?.trim().slice(0, 60)}”)`);
   }
   await browser.close();
 }
