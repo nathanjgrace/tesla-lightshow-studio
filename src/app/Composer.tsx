@@ -22,7 +22,7 @@ import type { Playback } from './playback';
 import type { Editor } from './useEditor';
 import type { ChannelPreviews } from './channelPreviews';
 import { channelFacts } from './channelInfo';
-import { PART_DRAG_TYPE, PartCard } from './Arrange';
+import { PART_DRAG_TYPE, PART_TOUCH_EVENT, PartCard, type PartTouch } from './Arrange';
 
 const LABEL_W = 206;
 /** Channel thumbnail beside each label. */
@@ -158,6 +158,9 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.roundRect(x, y, Math.max(1, w), h, Math.min(r, w / 2));
 }
 
+/** Zoom by a factor, to the whole show, or to a stretch of it (with a little room either side). */
+export type ZoomTo = number | 'fit' | { startMs: number; endMs: number };
+
 export interface Range {
   startMs: number;
   endMs: number;
@@ -181,8 +184,10 @@ interface Props {
   /** The part of the song that gets exported. */
   range: Range;
   onRangeChange: (range: Range) => void;
+  /** The range was let go after a drag. */
+  onRangeCommit?: () => void;
   /** Lets the toolbar zoom buttons drive the view. */
-  zoomRef?: React.MutableRefObject<((factor: number | 'fit') => void) | undefined>;
+  zoomRef?: React.MutableRefObject<((factor: ZoomTo) => void) | undefined>;
   /** Beats, bars and sections: drawn as a grid, and effects snap to them. */
   analysis?: Analysis;
   /** Pictures of what each channel drives, from the 3D preview. */
@@ -240,6 +245,7 @@ export function Composer(props: Props) {
     // Pointer drag in progress (declared early: drawing reads createPreview).
     type Drag =
       | { kind: 'seek' }
+      | { kind: 'pan'; x0: number; y0: number; startMs: number; scrollY: number; moved: boolean }
       | { kind: 'part'; index: number; x0: number }
       | { kind: 'partEdge'; index: number; moved: boolean; x0: number; before: readonly Part[] }
       | { kind: 'range'; which: 'start' | 'end' | 'move'; grabMs: number; startMs: number; endMs: number }
@@ -260,6 +266,9 @@ export function Composer(props: Props) {
         }
       | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: ReadonlySet<string> };
     let drag: Drag | undefined;
+    // Fingers on the timeline: two of them pinch to zoom and slide to scroll.
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; pxPerSec: number; anchorMs: number; midY: number } | undefined;
     let createPreview: { row: number; a: number; b: number } | undefined;
     /** Shown beside the pointer while dragging effects: where they'll land. */
     let dragLabel: { x: number; y: number; text: string } | undefined;
@@ -621,6 +630,7 @@ export function Composer(props: Props) {
         if (part.endMs < t0 || part.startMs > t1) return;
         const xa = Math.max(LABEL_W, xOf(part.startMs));
         const xb = Math.min(width, xOf(part.endMs));
+        if (xb - xa < 4) return;
         const { color, label } = PARTS[part.kind];
         const open = cardId.current === part.id;
         sctx.fillStyle = color;
@@ -773,16 +783,28 @@ export function Composer(props: Props) {
       full();
     }
 
-    function zoom(factor: number | 'fit') {
+    function zoom(factor: ZoomTo) {
       if (factor === 'fit') return fit();
-      const centerMs = view.startMs + (timelineW() / view.pxPerSec) * 500;
+      if (typeof factor === 'object') {
+        const pad = (factor.endMs - factor.startMs) * 0.08;
+        view.pxPerSec = timelineW() / Math.max(1, (factor.endMs - factor.startMs + pad * 2) / 1000);
+        clampView();
+        view.startMs = factor.startMs - pad;
+        return full();
+      }
+      // Zoom around the playhead when it's in view (so zooming in lands on what you're listening to), else the middle.
+      const visibleMs = (timelineW() / view.pxPerSec) * 1000;
+      const anchorMs = playheadMs >= view.startMs && playheadMs <= view.startMs + visibleMs ? playheadMs : view.startMs + visibleMs / 2;
+      const at = (anchorMs - view.startMs) / visibleMs;
       view.pxPerSec *= factor;
       clampView();
-      view.startMs = centerMs - (timelineW() / view.pxPerSec) * 500;
+      view.startMs = anchorMs - at * (timelineW() / view.pxPerSec) * 1000;
       full();
     }
     redraw.current = { full, frame: drawFrame, fit };
     if (d().zoomRef) d().zoomRef!.current = zoom;
+    // Lets automated browser checks find things on the canvas during development.
+    if (import.meta.env.DEV) Object.assign(window, { __view: () => ({ ...view, labelW: LABEL_W, partsY: PARTS_Y, headerH: HEADER_H }) });
 
     let fitted = false;
     function resize() {
@@ -816,7 +838,9 @@ export function Composer(props: Props) {
     function onWheel(e: WheelEvent) {
       e.preventDefault();
       const mx = e.clientX - cv.getBoundingClientRect().left;
-      if (e.ctrlKey || e.metaKey) {
+      const overMusic = e.clientY - cv.getBoundingClientRect().top < HEADER_H && Math.abs(e.deltaY) > Math.abs(e.deltaX) && !e.shiftKey;
+      // Ctrl/Cmd + scroll zooms anywhere; over the ruler, the music and the parts, plain scrolling does too.
+      if (e.ctrlKey || e.metaKey || overMusic) {
         const anchorX = Math.max(LABEL_W, mx);
         const anchor = msOf(anchorX);
         view.pxPerSec *= Math.exp(-e.deltaY * 0.0025);
@@ -862,7 +886,10 @@ export function Composer(props: Props) {
       return best;
     }
 
-    function hit(x: number, y: number): Hit {
+    function hit(x: number, y: number, coarse = false): Hit {
+      // Fingers need a wider target than a mouse pointer.
+      const partSlop = coarse ? 16 : 5;
+      const rangeSlop = coarse ? 18 : 7;
       if (x < LABEL_W) return { zone: 'none' };
       if (y < HEADER_H) {
         const { startMs, endMs } = d().range;
@@ -870,15 +897,15 @@ export function Composer(props: Props) {
           const parts = d().parts ?? [];
           if (!parts.length) return { zone: 'none' };
           if (d().onPartsChange) {
-            const edge = parts.findIndex((p, i) => i > 0 && Math.abs(x - xOf(p.startMs)) <= 5);
+            const edge = parts.findIndex((p, i) => i > 0 && Math.abs(x - xOf(p.startMs)) <= partSlop);
             if (edge > 0) return { zone: 'partEdge', index: edge };
           }
           const t = msOf(x);
           const index = parts.findIndex((p) => t >= p.startMs && t < p.endMs);
           return index >= 0 ? { zone: 'part', index } : { zone: 'none' };
         }
-        if (Math.abs(x - xOf(startMs)) <= 7) return { zone: 'rangeStart' };
-        if (Math.abs(x - xOf(endMs)) <= 7) return { zone: 'rangeEnd' };
+        if (Math.abs(x - xOf(startMs)) <= rangeSlop && (!coarse || Math.abs(x - xOf(startMs)) <= Math.abs(x - xOf(endMs)))) return { zone: 'rangeStart' };
+        if (Math.abs(x - xOf(endMs)) <= rangeSlop) return { zone: 'rangeEnd' };
         if (y < RULER_H && x > xOf(startMs) && x < xOf(endMs)) return { zone: 'rangeMove' };
         return { zone: 'seek' };
       }
@@ -944,13 +971,52 @@ export function Composer(props: Props) {
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     };
 
+    /** Drops a drag in progress, putting back what it had changed so far. */
+    function cancelDrag() {
+      if (!drag) return;
+      if (drag.kind === 'edit' && drag.moved) {
+        d().editor.setEffects(drag.snapshot, false);
+        d().editor.select(drag.duplicate ? [] : drag.originals.map((o) => o.id));
+      }
+      if (drag.kind === 'marquee') d().editor.select(drag.base);
+      if (drag.kind === 'partEdge' && drag.moved) d().onPartsChange?.([...drag.before], false);
+      if (drag.kind === 'range') d().onRangeChange({ startMs: drag.startMs, endMs: drag.endMs });
+      drag = undefined;
+      createPreview = undefined;
+      dragLabel = undefined;
+    }
+
+    function startPinch() {
+      const [a, b] = [...touches.values()];
+      if (!a || !b) return;
+      const midX = Math.max(LABEL_W, (a.x + b.x) / 2);
+      pinch = { dist: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)), pxPerSec: view.pxPerSec, anchorMs: msOf(midX), midY: (a.y + b.y) / 2 };
+    }
+
     function onDown(e: PointerEvent) {
       const { x, y } = pointer(e);
-      const h = hit(x, y);
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        touches.set(e.pointerId, { x, y });
+        cv.setPointerCapture(e.pointerId);
+        if (touches.size >= 2) {
+          // A second finger: whatever the first was doing becomes a pinch.
+          cancelDrag();
+          startPinch();
+          drawFrame();
+          return;
+        }
+      }
+      const h = hit(x, y, touch);
       const t = msOf(x);
       const editor = d().editor;
       if (h.zone === 'none') return;
       cv.setPointerCapture(e.pointerId);
+      // Auto view has nothing to draw on the rows, so a finger there scrolls.
+      if (touch && d().simple && y >= HEADER_H) {
+        drag = { kind: 'pan', x0: x, y0: y, startMs: view.startMs, scrollY: view.scrollY, moved: false };
+        return;
+      }
       if (h.zone === 'rangeStart' || h.zone === 'rangeEnd' || h.zone === 'rangeMove') {
         drag = { kind: 'range', which: h.zone === 'rangeStart' ? 'start' : h.zone === 'rangeEnd' ? 'end' : 'move', grabMs: t, ...d().range };
       } else if (h.zone === 'partEdge') {
@@ -986,8 +1052,52 @@ export function Composer(props: Props) {
       }
     }
 
+    // Holding a trim handle, a part's edge or the playhead at the side of the timeline keeps it scrolling.
+    let lastMove: PointerEvent | undefined;
+    let edgeScroll = 0;
+    function edgeStep() {
+      edgeScroll = 0;
+      if (!drag || !lastMove || (drag.kind !== 'range' && drag.kind !== 'partEdge' && drag.kind !== 'seek')) return;
+      const { x } = pointer(lastMove);
+      const over = x > width - 28 ? x - (width - 28) : x < LABEL_W + 28 ? x - (LABEL_W + 28) : 0;
+      if (!over) return;
+      const before = view.startMs;
+      // Up to 30 px a frame, faster the further past the edge.
+      view.startMs += ((Math.max(-60, Math.min(60, over)) * 0.5) / view.pxPerSec) * 1000;
+      clampView();
+      if (view.startMs === before) return;
+      drawStatic();
+      onMove(lastMove);
+      drawFrame();
+    }
+
     function onMove(e: PointerEvent) {
       const { x, y } = pointer(e);
+      lastMove = e;
+      if (drag && !edgeScroll && (x > width - 28 || x < LABEL_W + 28)) edgeScroll = requestAnimationFrame(edgeStep);
+      if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, { x, y });
+      if (pinch) {
+        const [a, b] = [...touches.values()];
+        if (!a || !b) return;
+        const midX = Math.max(LABEL_W, (a.x + b.x) / 2);
+        const midY = (a.y + b.y) / 2;
+        view.pxPerSec = pinch.pxPerSec * (Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)) / pinch.dist);
+        clampView();
+        view.startMs = pinch.anchorMs - ((midX - LABEL_W) / view.pxPerSec) * 1000;
+        view.scrollY -= midY - pinch.midY;
+        pinch.midY = midY;
+        full();
+        return;
+      }
+      if (drag?.kind === 'pan') {
+        if (Math.abs(x - drag.x0) > 6 || Math.abs(y - drag.y0) > 6) drag.moved = true;
+        if (!drag.moved) return;
+        view.startMs = drag.startMs - ((x - drag.x0) / view.pxPerSec) * 1000;
+        view.scrollY = drag.scrollY - (y - drag.y0);
+        full();
+        return;
+      }
+      if (!drag && e.pointerType === 'touch') return;
       if (!drag) {
         // Over a channel name: show what it drives.
         const r = x < LABEL_W && y > HEADER_H ? rowAt(y) : -1;
@@ -1036,13 +1146,17 @@ export function Composer(props: Props) {
         drawFrame();
       } else if (drag.kind === 'range') {
         const r = d().range;
-        if (drag.which === 'start') d().onRangeChange({ startMs: Math.min(t, r.endMs - MIN_RANGE_MS), endMs: r.endMs });
-        else if (drag.which === 'end') d().onRangeChange({ startMs: r.startMs, endMs: Math.max(t, r.startMs + MIN_RANGE_MS) });
+        let next: Range;
+        if (drag.which === 'start') next = { startMs: Math.min(t, r.endMs - MIN_RANGE_MS), endMs: r.endMs };
+        else if (drag.which === 'end') next = { startMs: r.startMs, endMs: Math.max(t, r.startMs + MIN_RANGE_MS) };
         else {
           const length = drag.endMs - drag.startMs;
           const start = Math.max(0, Math.min(durationMs() - length, drag.startMs + t - drag.grabMs));
-          d().onRangeChange({ startMs: start, endMs: start + length });
+          next = { startMs: start, endMs: start + length };
         }
+        const brief = (ms: number) => formatTime(ms).replace(/\.\d$/, '');
+        dragLabel = { x, y: HEADER_H + 34, text: `${brief(next.endMs - next.startMs)} long · ${brief(next.startMs)} to ${brief(next.endMs)}` };
+        d().onRangeChange(next);
       } else if (drag.kind === 'marquee') {
         drag.x1 = Math.max(LABEL_W, Math.min(width, x));
         drag.y1 = Math.max(HEADER_H, Math.min(height, y));
@@ -1110,27 +1224,36 @@ export function Composer(props: Props) {
     /** Esc during a drag puts everything back. */
     function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || !drag) return;
-      if (drag.kind === 'edit' && drag.moved) {
-        d().editor.setEffects(drag.snapshot, false);
-        d().editor.select(drag.duplicate ? [] : drag.originals.map((o) => o.id));
-      }
-      if (drag.kind === 'marquee') d().editor.select(drag.base);
-      if (drag.kind === 'partEdge' && drag.moved) d().onPartsChange?.([...drag.before], false);
-      drag = undefined;
-      createPreview = undefined;
-      dragLabel = undefined;
+      cancelDrag();
       e.stopPropagation();
       drawFrame();
     }
 
     function onUp(e: PointerEvent) {
+      touches.delete(e.pointerId);
+      if (pinch) {
+        // The pinch ends with the first finger lifted; the other one does nothing more.
+        if (touches.size === 0) pinch = undefined;
+        return;
+      }
+      if (e.type === 'pointercancel') {
+        cancelDrag();
+        drawFrame();
+        return;
+      }
       const current = drag;
       drag = undefined;
       createPreview = undefined;
       dragLabel = undefined;
       if (!current) return;
       const editor = d().editor;
-      if (current.kind === 'partEdge' || current.kind === 'part') {
+      if (current.kind === 'pan') {
+        // A tap: move the playhead there.
+        if (!current.moved) d().playback.seek(msOf(pointer(e).x));
+      } else if (current.kind === 'range') {
+        const r = d().range;
+        if (r.startMs !== current.startMs || r.endMs !== current.endMs) d().onRangeCommit?.();
+      } else if (current.kind === 'partEdge' || current.kind === 'part') {
         const parts = d().parts ?? [];
         if (current.kind === 'partEdge' && current.moved) d().onPartsChange?.([...parts], true);
         else {
@@ -1189,6 +1312,7 @@ export function Composer(props: Props) {
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp);
+    cv.addEventListener('pointercancel', onUp);
     cv.addEventListener('dblclick', onDouble);
     function onContext(e: MouseEvent) {
       const { x, y } = pointer(e);
@@ -1236,6 +1360,26 @@ export function Composer(props: Props) {
       drawFrame();
       if (at !== undefined && kind in PARTS) d().onPlacePart!(kind, at);
     }
+    // The same from a finger: touch screens have no drag-and-drop, so the palette reports where the finger is.
+    function onPartTouch(e: Event) {
+      const { kind, clientX, clientY, phase } = (e as CustomEvent<PartTouch>).detail;
+      if (!d().onPlacePart || !(d().parts?.length ?? 0)) return;
+      const rect = cv.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const inside = phase !== 'cancel' && x >= LABEL_W && x <= width && clientY >= rect.top && clientY <= rect.bottom;
+      const at = inside ? snapBar(Math.max(0, Math.min(durationMs() - 1, msOf(x))), false) : undefined;
+      if (phase === 'move') {
+        if (at !== partDropMs) {
+          partDropMs = at;
+          drawFrame();
+        }
+        return;
+      }
+      partDropMs = undefined;
+      drawFrame();
+      if (phase === 'drop' && at !== undefined) d().onPlacePart!(kind, at);
+    }
+    window.addEventListener(PART_TOUCH_EVENT, onPartTouch);
     cv.addEventListener('dragover', onDragOver);
     cv.addEventListener('dragleave', onDragLeave);
     cv.addEventListener('drop', onDrop);
@@ -1276,6 +1420,8 @@ export function Composer(props: Props) {
       observer.disconnect();
       unsubscribe();
       cv.removeEventListener('wheel', onWheel);
+      cv.removeEventListener('pointercancel', onUp);
+      window.removeEventListener(PART_TOUCH_EVENT, onPartTouch);
       cv.removeEventListener('pointerdown', onDown);
       cv.removeEventListener('pointermove', onMove);
       cv.removeEventListener('pointerup', onUp);
@@ -1326,7 +1472,7 @@ export function Composer(props: Props) {
           part={openPart}
           hasSiblings={(props.parts ?? []).some((p) => p.kind === openPart.kind && p.id !== openPart.id)}
           hasDoors={profile.channels.some((c) => c.kind === 'closure')}
-          canRemove={(props.parts?.length ?? 0) > 1}
+          canRemove={openPart.kind !== 'dark' || (props.parts?.length ?? 0) > 1}
           style={{ left: Math.max(8, Math.min(card!.x, (host.current?.clientWidth ?? 800) - 348)), top: HEADER_H + 6 }}
           onChange={(patch) => props.onPartChange?.(openPart.id, patch)}
           onRefresh={() => props.onPartRefresh?.(openPart.id)}

@@ -2,14 +2,23 @@
 // card for one part (kind, intensity, doors, another take), and the switch
 // between the simple and detailed views.
 
-import { Link2, PencilLine, RefreshCw, Trash2, X } from 'lucide-react';
-import { useCallback, useRef } from 'react';
+import { Eraser, Link2, PencilLine, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
 import { PART_KINDS, PARTS, type Part, type PartKind, type PartLevel } from '../core/arrange';
 import { formatTime } from '../core/validate';
 import { useDismiss } from './useDismiss';
 
 /** The drag payload type for a part kind dragged from the palette. */
 export const PART_DRAG_TYPE = 'application/x-lightshow-part';
+
+/** Touch screens have no drag-and-drop: the palette sends this to the window as a finger drags a part. */
+export const PART_TOUCH_EVENT = 'lightshow-part-touch';
+export interface PartTouch {
+  kind: PartKind;
+  clientX: number;
+  clientY: number;
+  phase: 'move' | 'drop' | 'cancel';
+}
 
 export type ViewMode = 'simple' | 'detailed';
 
@@ -33,8 +42,29 @@ interface PaletteProps {
 }
 
 export function PartPalette({ disabled, onPlace }: PaletteProps) {
+  // A finger dragging a part: a copy of the chip follows it to the song.
+  const touch = useRef<{ id: number; kind: PartKind; x0: number; y0: number; moved: boolean }>(undefined);
+  const dragged = useRef(false);
+  const [ghost, setGhost] = useState<{ kind: PartKind; x: number; y: number }>();
+  const send = (kind: PartKind, e: React.PointerEvent, phase: PartTouch['phase']) =>
+    window.dispatchEvent(new CustomEvent<PartTouch>(PART_TOUCH_EVENT, { detail: { kind, clientX: e.clientX, clientY: e.clientY, phase } }));
+  const end = (e: React.PointerEvent, phase: 'drop' | 'cancel') => {
+    const t = touch.current;
+    if (!t || t.id !== e.pointerId) return;
+    touch.current = undefined;
+    setGhost(undefined);
+    if (!t.moved) return;
+    dragged.current = true;
+    send(t.kind, e, phase);
+  };
   return (
     <div className="part-palette">
+      {ghost && (
+        <span className="part-chip part-ghost" style={{ '--part': PARTS[ghost.kind].color, left: ghost.x, top: ghost.y } as React.CSSProperties}>
+          <span className="part-dot" />
+          {PARTS[ghost.kind].label}
+        </span>
+      )}
       <span className="part-palette-label">Drag onto the song</span>
       <div className="part-chips" role="list">
         {PART_KINDS.map((kind) => (
@@ -50,7 +80,27 @@ export function PartPalette({ disabled, onPlace }: PaletteProps) {
               e.dataTransfer.setData('text/plain', PARTS[kind].label);
               e.dataTransfer.effectAllowed = 'copy';
             }}
-            onClick={() => onPlace(kind)}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse' || disabled) return;
+              dragged.current = false;
+              touch.current = { id: e.pointerId, kind, x0: e.clientX, y0: e.clientY, moved: false };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const t = touch.current;
+              if (!t || t.id !== e.pointerId) return;
+              if (!t.moved && Math.hypot(e.clientX - t.x0, e.clientY - t.y0) < 8) return;
+              t.moved = true;
+              setGhost({ kind, x: e.clientX, y: e.clientY });
+              send(kind, e, 'move');
+            }}
+            onPointerUp={(e) => end(e, 'drop')}
+            onPointerCancel={(e) => end(e, 'cancel')}
+            onClick={() => {
+              // The click that ends a finger drag isn't a tap.
+              if (dragged.current) dragged.current = false;
+              else onPlace(kind);
+            }}
             data-tip={`${PARTS[kind].hint}. Drag onto the song, or click to start one at the playhead`}
           >
             <span className="part-dot" />
@@ -68,10 +118,16 @@ interface AutoUpdateProps {
   /** Parts changed since the show was last generated (auto-regenerate is off). */
   stale: boolean;
   onUpdate: () => void;
+  canClear: boolean;
+  canDetect: boolean;
+  /** Removes every part: the show goes dark until parts are placed. */
+  onClear: () => void;
+  /** Back to the parts found in the song. */
+  onDetect: () => void;
 }
 
 /** The auto-regenerate switch, with the button that applies waiting changes when it's off. */
-export function AutoUpdate({ autoUpdate, onAutoUpdate, stale, onUpdate }: AutoUpdateProps) {
+export function AutoUpdate({ autoUpdate, onAutoUpdate, stale, onUpdate, canClear, canDetect, onClear, onDetect }: AutoUpdateProps) {
   return (
     <div className="part-palette-side">
       {stale && !autoUpdate && (
@@ -79,6 +135,12 @@ export function AutoUpdate({ autoUpdate, onAutoUpdate, stale, onUpdate }: AutoUp
           <RefreshCw size={14} /> Update show
         </button>
       )}
+      <button className="icon" onClick={onDetect} disabled={!canDetect} aria-label="Start over from the song" data-tip="Start over with the parts found in the song">
+        <Wand2 size={15} />
+      </button>
+      <button className="icon" onClick={onClear} disabled={!canClear} aria-label="Clear every part" data-tip="Clear every part: the show stays dark until you place some">
+        <Eraser size={15} />
+      </button>
       <label className="auto-update" data-tip="On: the lights are regenerated whenever you change a part. Off: change several, then update once">
         <input type="checkbox" role="switch" checked={autoUpdate} onChange={(e) => onAutoUpdate(e.target.checked)} />
         <span>Auto-regenerate</span>
@@ -188,8 +250,8 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
             <RefreshCw size={14} /> Try another
           </button>
         )}
-        <button className="quiet-danger" onClick={onRemove} disabled={!canRemove} data-tip="Remove: the part before it carries on">
-          <Trash2 size={14} /> Remove
+        <button className="quiet-danger" onClick={onRemove} disabled={!canRemove} data-tip={part.kind === 'dark' ? 'Close this gap: the part before it carries on' : 'Remove: leaves darkness here until you place another part'}>
+          <Trash2 size={14} /> {part.kind === 'dark' ? 'Close gap' : 'Remove'}
         </button>
       </div>
     </div>

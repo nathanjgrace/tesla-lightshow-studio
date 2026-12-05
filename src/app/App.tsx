@@ -17,6 +17,7 @@ import {
   Play,
   Repeat,
   Rows2,
+  Scissors,
   Search,
   SkipBack,
   Trash2,
@@ -29,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DEMO_DURATION_MS, demoProject } from '../core/demo';
 import { showFileName } from '../core/export';
 import { readFseq } from '../core/fseq';
-import { changedSpans, fitParts, keepEdited, markEdited, partsFromSections, placePart, PARTS, refreshPart, removePart, updatePart, type Part, type PartKind } from '../core/arrange';
+import { changedSpans, clearParts, fitParts, isCleared, keepEdited, markEdited, partsFromSections, placePart, PARTS, refreshPart, removePart, reviveParts, updatePart, type Part, type PartKind } from '../core/arrange';
 import { CHANNELS_BY_ID } from '../core/channels';
 import { generateShow, planSections, type GenerateOptions } from '../core/generate';
 import {
@@ -59,7 +60,7 @@ import type { CarScene } from './car/CarScene';
 import { shortVehicleName, useCarLook } from './carLook';
 import { CarView } from './CarView';
 import { ChannelPreviews } from './channelPreviews';
-import { buildRows, Composer, type Range } from './Composer';
+import { buildRows, Composer, type Range, type ZoomTo } from './Composer';
 import { ComposerBar } from './ComposerBar';
 import { AboutDialog, ConfirmDialog, ExportDialog, RenameDialog, UsbHelpDialog, VinDialog } from './dialogs';
 import { exportFseq, exportUsbZip } from './exportShow';
@@ -87,6 +88,7 @@ type Modal =
   | { kind: 'vin' | 'export' | 'help' | 'song' | 'about' }
   | { kind: 'rename'; show?: ShowMeta }
   | { kind: 'refresh'; id: string }
+  | { kind: 'rearrange'; action: 'clear' | 'detect' }
   | { kind: 'delete'; show?: ShowMeta }
   | undefined;
 
@@ -208,7 +210,7 @@ export function App() {
   const [modal, setModal] = useState<Modal>();
   const [toast, setToast] = useState<ToastState>();
   const loadToken = useRef(0);
-  const zoomRef = useRef<(factor: number | 'fit') => void>(undefined);
+  const zoomRef = useRef<(factor: ZoomTo) => void>(undefined);
   const clipboard = useRef<Effect[]>([]);
   const openInput = useRef<HTMLInputElement>(null);
   const songInput = useRef<HTMLInputElement>(null);
@@ -223,6 +225,7 @@ export function App() {
   const issues = useMemo(() => allIssues.filter((i) => issueApplies(i, vehicle)), [allIssues, vehicle]);
   const otherIssues = useMemo(() => allIssues.filter((i) => !issueApplies(i, vehicle)), [allIssues, vehicle]);
   const durationMs = show ? show.frameCount * show.stepTimeMs : 0;
+  if (import.meta.env.DEV) Object.assign(window, { __parts: parts, __range: range });
 
   const home = booted && !doc && !loading;
 
@@ -316,7 +319,7 @@ export function App() {
       setDoc({ ...next, key, audio: files.audio });
       setRange('range' in files ? files.range : { startMs: 0, endMs: duration });
       legacyDrops.current = 'drops' in files ? files.drops : undefined;
-      setParts('parts' in files ? files.parts : undefined);
+      setParts('parts' in files && files.parts ? reviveParts(files.parts) : undefined);
       // A new show from a song starts in Auto; anything opened from a file shows every channel.
       setView('view' in files && files.view ? files.view : 'blankMs' in files ? 'simple' : 'detailed');
       setDoorsByHand('doorsByHand' in files && !!files.doorsByHand);
@@ -638,16 +641,24 @@ export function App() {
    * keep their lights, and hand-made door moves stay.
    */
   const runGenerate = useCallback(
-    (plan: Part[], options: GenerateOptions, all: boolean): number => {
+    (plan: Part[], options: GenerateOptions, all: boolean, within: Range = range): number => {
       const project = editor.project;
       if (!project || !doc || analysis.status !== 'ready') return 0;
-      const { startMs, endMs } = range;
+      const { startMs, endMs } = within;
       const next: Part[] = all ? plan.map(({ edited: _edited, ...p }) => p) : plan;
       const fresh = generateShow(analysis.analysis, vehicle, project, { ...options, startMs, endMs, parts: next });
       // Keep what's outside the range, trimming effects that cross its edges.
       const outside: Effect[] = [];
       const inside: Effect[] = [];
+      const keepDoors = !all && doorsByHand;
+      const isDoor = (e: Effect) => CHANNELS_BY_ID.get(e.channel)?.kind === 'closure';
       for (const e of project.effects) {
+        // Doors are planned for the range as a whole: generated moves left over outside it would clash with the new plan.
+        if (!keepDoors && isDoor(e) && (e.startMs < startMs || e.endMs > endMs)) {
+          if (e.startMs >= startMs && e.startMs < endMs) inside.push({ ...e, endMs });
+          else if (e.endMs > startMs && e.endMs <= endMs) inside.push({ ...e, startMs });
+          continue;
+        }
         if (e.endMs <= startMs || e.startMs >= endMs) {
           outside.push(e);
           continue;
@@ -657,7 +668,6 @@ export function App() {
         inside.push(e.startMs >= startMs && e.endMs <= endMs ? e : { ...e, startMs: Math.max(e.startMs, startMs), endMs: Math.min(e.endMs, endMs) });
       }
       const clipped = next.filter((p) => p.endMs > startMs && p.startMs < endMs).map((p) => ({ ...p, startMs: Math.max(p.startMs, startMs), endMs: Math.min(p.endMs, endMs) }));
-      const keepDoors = !all && doorsByHand;
       const merged = all ? fresh : keepEdited(clipped, inside, fresh, keepDoors);
       // Nothing to regenerate (every part is hand-made): only the arrangement changes.
       const original = new Set<Effect>(project.effects);
@@ -736,6 +746,41 @@ export function App() {
       changeParts(refreshPart(parts, id), true);
     },
     [parts, changeParts],
+  );
+
+  /** Starts the arrangement over: empty (all dark), or as found in the song. Asks first when that discards hand edits. */
+  const rearrange = useCallback(
+    (action: 'clear' | 'detect', confirmed = false) => {
+      const project = editor.project;
+      if (!parts || !project) return;
+      if (!confirmed && parts.some((p) => p.edited)) return setModal({ kind: 'rearrange', action });
+      const total = project.frameCount * project.stepTimeMs;
+      if (action === 'clear') changeParts(clearParts(0, total));
+      else if (analysis.status === 'ready') changeParts(fitParts(partsFromSections(planSections(analysis.analysis, 0, analysis.analysis.durationMs)), 0, total));
+    },
+    [parts, editor.project, analysis, changeParts],
+  );
+
+  /** The export range was changed: a generated show is planned again to fit it (doors end closed inside it). */
+  const rangeChanged = useCallback(
+    (next: Range) => {
+      if (!parts || !doc || builtOn !== doc.key) return;
+      if (autoUpdate) runGenerate(parts, loadOptions(), false, next);
+      else setStale(true);
+    },
+    [parts, doc, builtOn, autoUpdate, runGenerate],
+  );
+
+  /** Trims the show to a length starting at the playhead (or to the whole song), and shows it. */
+  const trimTo = useCallback(
+    (lengthMs?: number) => {
+      const from = lengthMs === undefined ? 0 : Math.max(0, Math.min(playback.timeMs(), durationMs - lengthMs));
+      const next = { startMs: from, endMs: lengthMs === undefined ? durationMs : Math.min(durationMs, from + lengthMs) };
+      setRange(next);
+      zoomRef.current?.(lengthMs === undefined ? 'fit' : next);
+      rangeChanged(next);
+    },
+    [playback, durationMs, rangeChanged],
   );
 
   const changeView = useCallback(
@@ -1232,6 +1277,38 @@ export function App() {
                 onDelete={() => editor.remove(editor.selection)}
                 onChangeSelected={changeSelected}
                 zoom={(f) => zoomRef.current?.(f)}
+                trim={
+                  <Menu
+                    className="trim-menu"
+                    align="right"
+                    plain
+                    ariaLabel="Trim the show"
+                    tip="Trim: which part of the song becomes the show. Drag the red handles above the music to adjust"
+                    label={
+                      <>
+                        <Scissors size={14} />
+                        <span className="trim-length">{formatTime(range.endMs - range.startMs).replace(/\.\d$/, '')}</span>
+                      </>
+                    }
+                    sections={[
+                      {
+                        label: 'Show length, from the playhead',
+                        items: [30, 60, 90, 120, 180].filter((sec) => sec * 1000 < durationMs).map((sec) => ({
+                          id: String(sec),
+                          label: sec < 60 ? `${sec} seconds` : sec % 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec / 60} min`,
+                          checked: Math.abs(range.endMs - range.startMs - sec * 1000) < 50,
+                          onSelect: () => trimTo(sec * 1000),
+                        })),
+                      },
+                      {
+                        items: [
+                          { id: 'all', label: 'The whole song', checked: range.startMs <= 0 && range.endMs >= durationMs, onSelect: () => trimTo() },
+                          { id: 'see', label: 'Zoom to the trimmed part', onSelect: () => zoomRef.current?.(range) },
+                        ],
+                      },
+                    ]}
+                  />
+                }
                 simple={view === 'simple'}
                 viewToggle={<ViewToggle view={view} onChange={changeView} />}
                 palette={<PartPalette disabled={!parts?.length} onPlace={(kind) => placeAt(kind, playback.timeMs(), true)} />}
@@ -1245,6 +1322,10 @@ export function App() {
                     }}
                     stale={stale}
                     onUpdate={() => parts && runGenerate(parts, loadOptions(), false)}
+                    canClear={!!parts && !isCleared(parts)}
+                    canDetect={!!parts && analysis.status === 'ready'}
+                    onClear={() => rearrange('clear')}
+                    onDetect={() => rearrange('detect')}
                   />
                 }
               />
@@ -1260,6 +1341,7 @@ export function App() {
                 editor={editor}
                 range={range}
                 onRangeChange={setRange}
+                onRangeCommit={() => rangeChanged(range)}
                 zoomRef={zoomRef}
                 {...(song ? { analysis: song } : {})}
                 simple={view === 'simple'}
@@ -1362,6 +1444,22 @@ export function App() {
           onClose={closeModal}
           onRename={(title) => {
             rename(modal.show, title);
+            closeModal();
+          }}
+        />
+      )}
+      {modal?.kind === 'rearrange' && (
+        <ConfirmDialog
+          title={modal.action === 'clear' ? 'Clear every part?' : 'Start over from the song?'}
+          message={
+            <>
+              Some parts were edited by hand. {modal.action === 'clear' ? 'Clearing turns their lights off too.' : 'Starting over replaces those edits with freshly generated lights.'} {MOD_KEY} Z brings them back.
+            </>
+          }
+          confirm={modal.action === 'clear' ? 'Clear' : 'Start over'}
+          onClose={closeModal}
+          onConfirm={() => {
+            rearrange(modal.action, true);
             closeModal();
           }}
         />

@@ -268,7 +268,6 @@ const LEVELS: Record<SectionKind | PartKind, Level> = {
   verse: 'mid',
   prechorus: 'mid',
   bridge: 'mid',
-  hits: 'mid',
   build: 'mid',
   chorus: 'high',
   drop: 'high',
@@ -285,7 +284,6 @@ const PART_ENERGY: Record<PartKind, number> = {
   solo: 0.45,
   verse: 0.6,
   bridge: 0.6,
-  hits: 0.6,
   prechorus: 0.65,
   build: 0.7,
   chorus: 0.85,
@@ -586,9 +584,6 @@ class Choreographer {
         case 'solo':
           this.solo(s);
           break;
-        case 'hits':
-          this.stabs(s);
-          break;
         case 'bridge':
           this.orbit(s, f);
           break;
@@ -603,10 +598,7 @@ class Choreographer {
             this.calm(s);
             break;
           }
-          const body = { ...s, endMs: Math.max(s.startMs, s.endMs - this.endingMs(s)) };
-          if (s.busy > this.baseBusyness) this.groove(body, true, f);
-          else this.calm(body);
-          this.ending(s, false);
+          this.fadeOut(s, f);
           break;
         }
         case 'finale':
@@ -823,20 +815,26 @@ class Choreographer {
     else this.calm(s);
   }
 
-  /** Hits: dark, except that every light answers the big accents. */
-  private stabs(s: Sec): void {
-    const all = this.exterior();
-    const floor = 0.9 - this.busyness * 0.25;
-    let last = -Infinity;
-    let count = 0;
-    for (const o of this.a.onsets) {
-      if (o.timeMs < s.startMs || o.timeMs >= s.endMs - 100 || o.strength < floor || o.timeMs - last < Math.max(400, this.beatMs)) continue;
-      last = o.timeMs;
-      count++;
-      this.light(all, o.timeMs - LEAD_MS, o.timeMs + this.kickMs(), true);
+  /**
+   * Outros fade out: the groove without its big lights, then only bar-start
+   * kicks under the tune, then the tune alone, and the last lights die away.
+   */
+  private fadeOut(s: Sec, f: Flavor): void {
+    const end = Math.max(s.startMs, s.endMs - this.endingMs(s));
+    const length = end - s.startMs;
+    if (length < this.beatMs * 16) this.calm({ ...s, endMs: end });
+    else {
+      const a = s.startMs + length * 0.4;
+      const b = s.startMs + length * 0.7;
+      const busy = this.busyness;
+      this.busyness = Math.max(0, busy - 0.15);
+      this.groove({ ...s, endMs: a }, false, { ...f, fill: 'none', bigKicks: 'accents' });
+      this.busyness = Math.max(0, busy - 0.3);
+      this.lift({ ...s, startMs: a, endMs: b }, f);
+      this.calm({ ...s, startMs: b, endMs: end });
+      this.busyness = busy;
     }
-    // No accents to answer: the first beat of every other bar.
-    if (!count) this.barsIn(s).forEach((t, i) => i % 2 === 0 && this.light(all, t - LEAD_MS, t + this.kickMs(), true));
+    this.ending(s, false);
   }
 
   /** Bridges: one light after another, around the car, a step every half beat. */

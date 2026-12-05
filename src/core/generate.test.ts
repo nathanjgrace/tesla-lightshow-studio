@@ -350,6 +350,16 @@ describe('generateShow', () => {
       }
     });
 
+    it('thins an outro out as it goes', () => {
+      const effects = generateShow(song(), VEHICLES_BY_ID.get('modelS-2021')!, FRAMES, opts({ closures: false, parts: plan(['chorus', 0, 40000], ['outro', 40000, 80000]) }));
+      const lit = (a: number, b: number) => effects.filter((e) => e.startMs >= a && e.startMs < b && !/Accent|Display/.test(e.channel) && !/^off/.test(e.kind)).length;
+      const chorus = lit(20000, 30000);
+      const early = lit(42000, 52000);
+      const late = lit(64000, 74000);
+      expect(early).toBeLessThan(chorus);
+      expect(late).toBeLessThan(early);
+    });
+
     it('changes only the refreshed part, and all linked parts of its kind', () => {
       const parts = plan(['intro', 0, 16000], ['verse', 16000, 32000], ['chorus', 32000, 48000], ['verse', 48000, 64000], ['chorus', 64000, 80000]);
       const car = VEHICLES_BY_ID.get('modelX-2021')!;

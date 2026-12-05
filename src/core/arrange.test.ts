@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedSpans, fitParts, keepEdited, markEdited, moveBoundary, partsFromSections, placePart, refreshPart, removePart, updatePart, type Part } from './arrange';
+import { changedSpans, fitParts, keepEdited, markEdited, moveBoundary, partsFromSections, placePart, refreshPart, removePart, reviveParts, clearParts, isCleared, updatePart, type Part } from './arrange';
 import type { Effect } from './project';
 
 const part = (id: string, kind: Part['kind'], startMs: number, endMs: number, more: Partial<Part> = {}): Part => ({ id, kind, startMs, endMs, variation: 1, ...more });
@@ -30,9 +30,9 @@ describe('arrangement', () => {
     const atStart = placePart(song(), 'solo', 16500, { minMs: 2000 })!;
     expect(atStart.parts.map((p) => p.kind)).toEqual(['intro', 'solo', 'chorus', 'verse', 'outro']);
     expect(atStart.id).toBe('b');
-    const nearEnd = placePart(song(), 'hits', 47900, { minMs: 2000 })!;
+    const nearEnd = placePart(song(), 'solo', 47900, { minMs: 2000 })!;
     expect(nearEnd.parts.find((p) => p.id === nearEnd.id)).toMatchObject({ startMs: 46000, endMs: 48000 });
-    expect(placePart(song(), 'hits', 90000)).toBeUndefined();
+    expect(placePart(song(), 'solo', 90000)).toBeUndefined();
   });
 
   it('puts a build in front of a new drop when there is room', () => {
@@ -59,10 +59,37 @@ describe('arrangement', () => {
     expect(moveBoundary(song(), 2, 99000, 2000)[2]).toMatchObject({ startMs: 62000 });
   });
 
-  it('removes a part into its neighbor', () => {
-    expect(removePart(song(), 'c').map((p) => [p.id, p.endMs])).toEqual([['a', 16000], ['b', 64000], ['d', 72000], ['e', 80000]]);
-    expect(removePart(song(), 'a')[0]).toMatchObject({ id: 'b', startMs: 0 });
-    expect(covers(removePart(song(), 'e'))).toBe(true);
+  it('leaves darkness where a part is removed, and joins dark parts side by side', () => {
+    const one = removePart(song(), 'c');
+    expect(covers(one)).toBe(true);
+    expect(one.map((p) => p.kind)).toEqual(['intro', 'verse', 'dark', 'verse', 'outro']);
+    expect(one[2]).toMatchObject({ startMs: 48000, endMs: 64000 });
+    const two = removePart(one, 'd');
+    expect(two.map((p) => [p.kind, p.startMs, p.endMs])).toEqual([['intro', 0, 16000], ['verse', 16000, 48000], ['dark', 48000, 72000], ['outro', 72000, 80000]]);
+  });
+
+  it('closes the gap when a dark part is removed', () => {
+    const one = removePart(song(), 'c');
+    const closed = removePart(one, one[2]!.id);
+    expect(closed.map((p) => [p.id, p.endMs])).toEqual([['a', 16000], ['b', 64000], ['d', 72000], ['e', 80000]]);
+    const first = removePart(song(), 'a');
+    expect(removePart(first, first[0]!.id)[0]).toMatchObject({ id: 'b', startMs: 0 });
+  });
+
+  it('clears to one dark part, and removing everything ends up the same', () => {
+    expect(clearParts(0, 80000)).toMatchObject([{ kind: 'dark', startMs: 0, endMs: 80000 }]);
+    const all = song().reduce((parts, p) => removePart(parts, p.id), song());
+    expect(all).toMatchObject([{ kind: 'dark', startMs: 0, endMs: 80000 }]);
+    expect(isCleared(all)).toBe(true);
+    expect(isCleared(song())).toBe(false);
+    // A part placed on an empty arrangement runs to the end.
+    expect(placePart(all, 'chorus', 20000)!.parts.map((p) => [p.kind, p.startMs, p.endMs])).toEqual([['dark', 0, 20000], ['chorus', 20000, 80000]]);
+  });
+
+  it('turns kinds that no longer exist into minimal', () => {
+    const old = [{ ...song()[0]!, kind: 'hits' }] as unknown as Part[];
+    expect(reviveParts(old)[0]!.kind).toBe('minimal');
+    expect(reviveParts(song())).toEqual(song());
   });
 
   it('gives linked parts of a kind a new variation together, and an unlinked part its own', () => {
@@ -85,7 +112,7 @@ describe('arrangement', () => {
   it('fits a range', () => {
     const parts = fitParts(song(), 20000, 60000);
     expect(parts.map((p) => [p.id, p.startMs, p.endMs])).toEqual([['b', 20000, 48000], ['c', 48000, 60000]]);
-    expect(fitParts([], 0, 5000)).toMatchObject([{ kind: 'verse', startMs: 0, endMs: 5000 }]);
+    expect(fitParts([], 0, 5000)).toMatchObject([{ kind: 'dark', startMs: 0, endMs: 5000 }]);
   });
 
   it('marks the parts a hand edit touched', () => {

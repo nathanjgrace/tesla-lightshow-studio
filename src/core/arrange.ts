@@ -1,6 +1,7 @@
 // The arrangement: a song laid out as named parts (intro, verse, drop…) that
 // Auto-generate choreographs one by one. The parts always cover the show end
-// to end, in order, with no gaps. Each has a variation number: the same
+// to end, in order, with no gaps: where nothing has been placed there is a
+// "dark" part, which is also what removing a part leaves behind. Each has a variation number: the same
 // variation gives the same choreography, and parts of one kind share theirs
 // (so the second chorus looks like the first) unless one is unlinked.
 //
@@ -21,7 +22,6 @@ export type PartKind =
   | 'drop'
   | 'breakdown'
   | 'solo'
-  | 'hits'
   | 'minimal'
   | 'dark'
   | 'finale'
@@ -56,15 +56,14 @@ export const PARTS: Record<PartKind, { label: string; hint: string; color: strin
   drop: { label: 'Drop', hint: 'A beat of darkness, then everything at once. The beat rules', color: '#ff3b3b' },
   breakdown: { label: 'Breakdown', hint: 'Half-time and sparse, so the next build has somewhere to go', color: '#5f8f8a' },
   solo: { label: 'Solo', hint: 'Follows the melody note by note, no drums', color: '#56b870' },
-  hits: { label: 'Hits', hint: 'Dark except for the big accents', color: '#e07a3f' },
   minimal: { label: 'Minimal', hint: 'Quiet: the tune alone and only the strongest beats', color: '#7b8798' },
-  dark: { label: 'Dark', hint: 'Everything off until the next part', color: '#3b414b' },
+  dark: { label: 'Dark', hint: 'Everything off until the next part. What a removed part leaves behind', color: '#3b414b' },
   finale: { label: 'Finale', hint: 'The biggest look of the show, then a clean finish', color: '#f0447f' },
-  outro: { label: 'Outro', hint: 'Winds down and fades out (high intensity: one last chorus first)', color: '#6b7fa6' },
+  outro: { label: 'Outro', hint: 'A fade-out: the groove thins to the tune alone, then the last lights die away', color: '#6b7fa6' },
 };
 
 /** Palette order: the usual run of a song, then the special ones. */
-export const PART_KINDS: readonly PartKind[] = ['intro', 'verse', 'prechorus', 'chorus', 'bridge', 'build', 'drop', 'breakdown', 'solo', 'hits', 'minimal', 'dark', 'finale', 'outro'];
+export const PART_KINDS: readonly PartKind[] = ['intro', 'verse', 'prechorus', 'chorus', 'bridge', 'build', 'drop', 'breakdown', 'solo', 'minimal', 'dark', 'finale', 'outro'];
 
 let nextId = 0;
 export const newPartId = () => `p${(nextId++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -138,15 +137,46 @@ export function moveBoundary(parts: readonly Part[], index: number, toMs: number
   return parts.map((p) => (p === left ? { ...p, endMs: at } : p === right ? { ...p, startMs: at } : p));
 }
 
-/** Removes a part; the one before it (or after, for the first) takes its place. */
+/** Joins dark parts that sit side by side into one. */
+function mergeDark(parts: readonly Part[]): Part[] {
+  const out: Part[] = [];
+  for (const p of parts) {
+    const last = out[out.length - 1];
+    if (last && last.kind === 'dark' && p.kind === 'dark') out[out.length - 1] = { ...last, endMs: p.endMs };
+    else out.push(p);
+  }
+  return out;
+}
+
+const darkPart = (startMs: number, endMs: number): Part => ({ id: newPartId(), kind: 'dark', startMs, endMs, variation: 1 });
+
+/**
+ * Removes a part, leaving darkness where it was. Removing a dark part closes
+ * the gap instead: the part before it (or after, for the first) carries on.
+ */
 export function removePart(parts: readonly Part[], id: string): Part[] {
   const i = parts.findIndex((p) => p.id === id);
-  if (i < 0 || parts.length < 2) return [...parts];
+  if (i < 0) return [...parts];
   const gone = parts[i]!;
+  if (gone.kind !== 'dark') return mergeDark(parts.map((p) => (p === gone ? darkPart(gone.startMs, gone.endMs) : p)));
+  if (parts.length < 2) return [...parts];
   const out = parts.filter((p) => p !== gone);
   if (i > 0) out[i - 1] = { ...out[i - 1]!, endMs: gone.endMs };
   else out[0] = { ...out[0]!, startMs: gone.startMs };
   return out;
+}
+
+/** An empty arrangement: one dark part over the whole stretch. */
+export function clearParts(startMs: number, endMs: number): Part[] {
+  return [darkPart(startMs, endMs)];
+}
+
+/** Nothing has been arranged: the whole stretch is dark. */
+export const isCleared = (parts: readonly Part[]) => parts.every((p) => p.kind === 'dark');
+
+/** Saved arrangements may hold kinds that no longer exist ("hits" became "minimal"). */
+export function reviveParts(parts: readonly Part[]): Part[] {
+  return parts.map((p) => (p.kind in PARTS ? p : { ...p, kind: 'minimal' as PartKind }));
 }
 
 /** Changes a part. A new kind takes the variation its kind shares and starts unedited. */
@@ -186,7 +216,7 @@ export function refreshPart(parts: readonly Part[], id: string): Part[] {
 /** Clips an arrangement to a range and stretches its ends to cover it. */
 export function fitParts(parts: readonly Part[], startMs: number, endMs: number): Part[] {
   const out = parts.filter((p) => p.endMs > startMs + 200 && p.startMs < endMs - 200).map((p) => ({ ...p }));
-  if (!out.length) return endMs - startMs > 200 ? [{ id: newPartId(), kind: 'verse', startMs, endMs, variation: 1 }] : [];
+  if (!out.length) return endMs - startMs > 200 ? [darkPart(startMs, endMs)] : [];
   out[0]!.startMs = startMs;
   out[out.length - 1]!.endMs = endMs;
   return out;

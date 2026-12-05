@@ -40,6 +40,7 @@ import {
 import { formatTime } from '../core/validate';
 import { useDismiss } from './useDismiss';
 import type { Editor } from './useEditor';
+import type { ZoomTo } from './Composer';
 
 const hotkeyFor = (kind: EffectKind) => Object.entries(EFFECT_HOTKEYS).find(([, k]) => k === kind)?.[0]?.toUpperCase();
 
@@ -80,7 +81,9 @@ interface Props {
   onMirror: () => void;
   onDelete: () => void;
   onChangeSelected: (change: (e: Effect) => Effect) => void;
-  zoom: (factor: number | 'fit') => void;
+  zoom: (factor: ZoomTo) => void;
+  /** The trim menu (which part of the song is the show), next to zoom. */
+  trim?: ReactNode;
   /** Auto view: no drawing tools; the palette of parts takes the second row. */
   simple?: boolean;
   palette?: ReactNode;
@@ -90,7 +93,7 @@ interface Props {
   viewToggle?: ReactNode;
 }
 
-export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDelete, onChangeSelected, zoom, simple, palette, toolsEnd, viewToggle }: Props) {
+export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDelete, onChangeSelected, zoom, trim, simple, palette, toolsEnd, viewToggle }: Props) {
   const selected = editor.project?.effects.filter((e) => editor.selection.has(e.id)) ?? [];
   const single = selected.length === 1 ? selected[0] : undefined;
   const families = new Set(selected.map((e) => isClosureKind(e.kind)));
@@ -157,6 +160,7 @@ export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDele
 
       {simple && toolsEnd && <div className="push-right">{toolsEnd}</div>}
       <div className={`tool-group${simple && toolsEnd ? '' : ' push-right'}`} role="group" aria-label="Zoom">
+        {trim}
         <IconButton title="Zoom out (-)" onClick={() => zoom(1 / 1.5)}>
           <ZoomOut size={15} />
         </IconButton>

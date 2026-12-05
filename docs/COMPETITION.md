@@ -1,6 +1,6 @@
 # Competitive landscape
 
-_Last reviewed 2026-10-19. Goal: be the obvious best tool for Tesla light shows the moment someone opens it._
+_Last reviewed 2026-12-05 (section-based generation; see the end). Before that 2026-10-19. Goal: be the obvious best tool for Tesla light shows the moment someone opens it._
 
 ## Who else is out there
 
@@ -31,7 +31,7 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song, press one button, and the show plays; export comes with the USB steps. No account, no install, no paywall in the way.
 9. **Your shows stay with you.** Every show is saved in the browser as you work (music included) and listed on the start screen: rename, duplicate, delete, reopen. Nothing is uploaded.
 
-10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and nine more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Rivals offer one "generate" button and a full manual editor, with nothing in between.
+10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and eight more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Rivals offer one "generate" button and a full manual editor, with nothing in between. (December 2026: some now detect sections internally, but none puts them in the user's hands; see the end.)
 
 ## Must match (or beat)
 
@@ -107,3 +107,34 @@ Collected on a GitHub Actions runner:
 - It also offers "Make a Clip" (a shareable video of the show), "Gift a Light Show", a Wrap Studio, and charges $3.99 per export after the first.
 - **lightshowcreator.com** gives one free auto-generate a month and has a community Gallery behind Pro.
 
+
+## Does anyone else let you direct by section? (2026-12-05)
+
+Question: has any free or freemium tool combined song sections or moods with auto-generation, the way our Auto view does (see the parts, drag them, change a part's kind, regenerate one part)?
+
+Short answer: several tools now **detect** sections and choreograph each differently, but none we could find lets the user **see, move, relabel or regenerate** them. The section plan stays inside the generator; the user gets global knobs (style, density, vibe) and, in some, a per-light editor.
+
+Sources are web search summaries of the vendors' own pages plus LightCue's README, read in full. The sites themselves aren't reachable from our sandbox and we did not open the apps, so "not found" means "not advertised", not "confirmed absent".
+
+| Tool | Detects sections | User can edit sections | One-part regenerate | Other controls | Price |
+|---|---|---|---|---|---|
+| **LightCue** (lightcue.io, open source) | Yes: boundaries from a self-similarity matrix, then a mood per section (intro, breathe, pulse, build, party, strobe, outro) | No. README: "No editor yet. v1 is fully automatic." Roadmap: a timeline to "nudge a cue, lock a section or paint a moment by hand" | No (changing the vibe re-runs the whole show) | Vibe (Smooth, Party, Insane), palette, closure mode; REST API and MCP server | Not stated; song is uploaded, deleted after |
+| **LightShowGen** (lightshowgen.com) | Yes: intro, verse, build, chorus, drop, outro | Not advertised | Not advertised | A "Show Style" slider; Cybertruck 200-channel shows; interior themes | Free; runs in the browser, song not uploaded |
+| **Keep Blinking** (keepblinking.com) | Beat, drums and drops | Not advertised | Not advertised | Suggested flash density, then adjust density, lights, windows, trunk | Free, no account |
+| **LightMyTesla** (lightmytesla.com) | Yes: "beats, onsets, energy and structure (verse, chorus, drop)" | Not advertised; "edit any light by hand" | Not advertised | 3D preview, hand editing | 1 free conversion a month, then paid (their own pages disagree on the amounts) |
+| **Maestro** (iOS) | Pitches builds, drops, solos, quiet moments | Not advertised | Not advertised | | Free + IAP |
+| **TLGen** (iOS/Android) | "Grok AI" designs the show | Not advertised | Not advertised | | Free + IAP |
+| **That Lightshow**, **Light Show Creator** | Tempo and drop detection | No | No | Beat grid / timeline editors | Freemium |
+
+What this means:
+- **The idea of section-aware generation is no longer unique** (it was in October). LightCue and LightShowGen both do it, for free, and LightCue's mood names overlap ours.
+- **Putting the sections in the user's hands still is.** Nobody advertises a parts strip, a palette, per-part intensity, linked repeats, or "another take" of one part with hand edits kept. LightCue's roadmap ("lock a section") shows it is the obvious next step for them, so this lead is months, not years.
+- **Watch LightCue most closely.** Open source, every model, an API. If its timeline ships with section locking, the gap narrows to our editing depth, car-accurate preview and closure safety.
+
+Ideas this suggests (not built):
+- **Lock a part** (a padlock, without needing a hand edit), since LightCue has named it.
+- **A mood word per part** on top of the kind (for example calm, punchy, wild), or simply clearer names for the three intensity levels.
+- **Share an arrangement** as a link or small file: the parts and settings without the music, so a friend with the same song gets the same show.
+- **Say it on the start screen**: "Shape the show part by part" with a five-second clip of a part being dragged, since rivals can't show that.
+
+Sources: [LightCue README](https://github.com/wmorrill3/lightcue), [LightShowGen](https://www.lightshowgen.com/), [LightShowGen interior themes](https://www.lightshowgen.com/interior/), [Cybertruck Owners Club thread](https://www.cybertruckownersclub.com/forum/threads/generate-free-cybertruck-specific-light-shows-from-any-song-full-200-channel-shows-light-bars-offroad-bar-interior-lighting.65623/), [Keep Blinking](https://keepblinking.com/), [Keep Blinking Juniper page](https://keepblinking.com/model-y-juniper-light-show/), [LightMyTesla](https://lightmytesla.com/), [LightMyTesla generator post](https://lightmytesla.com/blog/tesla-light-show-generator), [LightMyTesla 2026 comparison](https://lightmytesla.com/blog/best-tesla-light-shows-2026), [TLGen](https://apps.apple.com/us/app/tlgen-lightshow-gen-for-tesla/id6759994689), [Chade Sheppard's guide](https://chadesheppard.com/tesla-light-show).

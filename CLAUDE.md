@@ -22,7 +22,7 @@ Web app for creating Tesla light shows (`.fseq` + audio on a USB drive). Plan: `
 
 ## Checking the UI
 
-- Dev builds expose `window.__playback` (seek/play), `window.__editor` (project, selection) and `window.__scene` (3D scene) for automated browser checks; production builds don't.
+- Dev builds expose `window.__playback` (seek/play), `window.__editor` (project, selection), `window.__parts` and `window.__range` (arrangement, export range), `window.__view()` (timeline scroll and zoom) and `window.__scene` (3D scene) for automated browser checks; production builds don't.
 - `VITE_LIBRARY_BASE` points the show library at another URL (e.g. a local copy of Tesla's `examples/` folder) when GitHub isn't reachable.
 
 ## Product direction
