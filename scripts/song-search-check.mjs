@@ -102,7 +102,7 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   await page.locator('[role="option"]').first().click();
   await page.click('button:has-text("Use the 30-second clip")');
   const closed = await page
-    .waitForSelector('[role="dialog"]', { state: 'detached', timeout: 30000 })
+    .waitForSelector('.quickstart', { timeout: 30000 })
     .then(() => true, () => false);
   check(closed, 'starts a show from the clip');
   if (!closed) log(`error shown: ${(await page.textContent('.song-file-error').catch(() => null)) ?? '(none)'}`, true);
@@ -111,12 +111,12 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   check((await page.textContent('.file-menu .menu-trigger'))?.includes('30 s clip') ?? false, 'top bar marks it as a clip');
   // And auto-generate a show for it.
   if (closed) {
+    // The card's button is disabled until the clip has been analysed.
     const analyzed = await page
-      .waitForFunction(() => !document.querySelector('.generate-trigger .song-spin'), null, { timeout: 60000 })
+      .waitForSelector('.quickstart .primary:not([disabled])', { timeout: 60000 })
       .then(() => true, () => false);
     check(analyzed, 'analyzes the clip');
-    await page.click('.composer-empty button').catch(() => page.click('.generate-trigger'));
-    await page.click('.generate-actions .primary');
+    await page.click('.quickstart .primary');
     const toast = await page.waitForSelector('.toast', { timeout: 15000 }).then((t) => t.textContent(), () => null);
     check(/Generated [\d,]+ effects/.test(toast ?? ''), `auto-generates a show (“${toast?.trim().slice(0, 60)}”)`);
   }
