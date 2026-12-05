@@ -29,7 +29,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DEMO_DURATION_MS, demoProject } from '../core/demo';
 import { showFileName } from '../core/export';
 import { readFseq } from '../core/fseq';
-import { findDrops, generateShow, planSections, type GenerateOptions } from '../core/generate';
+import { changedSpans, fitParts, keepEdited, markEdited, partsFromSections, placePart, PARTS, refreshPart, removePart, updatePart, type Part, type PartKind } from '../core/arrange';
+import { CHANNELS_BY_ID } from '../core/channels';
+import { generateShow, planSections, type GenerateOptions } from '../core/generate';
 import {
   beatOffsets,
   blankProject,
@@ -61,7 +63,8 @@ import { buildRows, Composer, type Range } from './Composer';
 import { ComposerBar } from './ComposerBar';
 import { AboutDialog, ConfirmDialog, ExportDialog, RenameDialog, UsbHelpDialog, VinDialog } from './dialogs';
 import { exportFseq, exportUsbZip } from './exportShow';
-import { GenerateButton, type AnalysisState } from './GeneratePanel';
+import { AutoUpdate, PartPalette, ViewToggle, type ViewMode } from './Arrange';
+import { GenerateButton, loadOptions, type AnalysisState } from './GeneratePanel';
 import { Home } from './Home';
 import { Menu } from './Menu';
 import { analyzeSong } from './musicAnalysis';
@@ -83,6 +86,7 @@ type Layout = 'side' | 'stack';
 type Modal =
   | { kind: 'vin' | 'export' | 'help' | 'song' | 'about' }
   | { kind: 'rename'; show?: ShowMeta }
+  | { kind: 'refresh'; id: string }
   | { kind: 'delete'; show?: ShowMeta }
   | undefined;
 
@@ -183,10 +187,19 @@ export function App() {
   const [analysis, setAnalysis] = useState<AnalysisState>({ status: 'none' });
   const [generateSignal, setGenerateSignal] = useState(0);
   const [shortcutsSignal, setShortcutsSignal] = useState(0);
-  /** Drops the user placed for Auto-generate; undefined uses the ones found in the song. */
-  const [placedDrops, setPlacedDrops] = useState<number[]>();
-  /** The drops the open show was last generated with, to offer a regenerate when they move. */
-  const [builtOn, setBuiltOn] = useState<{ key: string; drops: string }>();
+  /** The arrangement: the song's parts, which Auto-generate choreographs one by one. */
+  const [parts, setParts] = useState<Part[]>();
+  /** Auto (simple): parts and summary rows. Manual (detailed): every channel and the drawing tools. */
+  const [view, setView] = useState<ViewMode>('detailed');
+  /** Door moves were edited by hand: regenerating parts leaves them alone. */
+  const [doorsByHand, setDoorsByHand] = useState(false);
+  const [autoUpdate, setAutoUpdate] = useState(() => stored('autoRegenerate') !== '0');
+  /** Parts changed since the lights were generated (auto-regenerate is off). */
+  const [stale, setStale] = useState(false);
+  /** Drops placed in an older version, until they become parts. */
+  const legacyDrops = useRef<number[]>(undefined);
+  /** The show (by key) that has been generated in this session. */
+  const [builtOn, setBuiltOn] = useState<string>();
   /** Shows where "I'll build it by hand" was chosen. */
   const [byHand, setByHand] = useState<string>();
   const [loading, setLoading] = useState<{ label: string; progress?: number }>();
@@ -251,7 +264,7 @@ export function App() {
         savedAt: Date.now(),
       };
       const withAudio = doc.audio && !audioStored.current.has(doc.id) ? doc.audio : undefined;
-      saveShow(meta, { project, range, ...(placedDrops ? { drops: placedDrops } : {}) }, withAudio)
+      saveShow(meta, { project, range, view, ...(parts ? { parts } : {}), ...(doorsByHand ? { doorsByHand } : {}) }, withAudio)
         .then(() => {
           audioStored.current.add(doc.id);
           store('lastShow', doc.id);
@@ -264,7 +277,7 @@ export function App() {
     pendingSave.current = save;
     const timer = window.setTimeout(save, 500);
     return () => window.clearTimeout(timer);
-  }, [doc, editor.project, range, placedDrops, refreshShows]);
+  }, [doc, editor.project, range, parts, view, doorsByHand, refreshShows]);
 
   // Don't lose the last half second of work when the tab is hidden or closed.
   useEffect(() => {
@@ -290,7 +303,7 @@ export function App() {
   const open = useCallback(
     async (
       next: Omit<Doc, 'key' | 'audio'>,
-      files: LoadedFiles | { audio: Blob; blankMs: number } | { audio: Blob | undefined; project: Project; range: Range; drops?: number[] },
+      files: LoadedFiles | { audio: Blob; blankMs: number } | { audio: Blob | undefined; project: Project; range: Range; drops?: number[]; parts?: Part[]; view?: ViewMode; doorsByHand?: boolean },
       token: number,
     ) => {
       const project = 'project' in files ? files.project : 'blankMs' in files ? blankProject(files.blankMs) : projectFromShow(readFseq(files.fseq));
@@ -302,7 +315,12 @@ export function App() {
       editor.load(project);
       setDoc({ ...next, key, audio: files.audio });
       setRange('range' in files ? files.range : { startMs: 0, endMs: duration });
-      setPlacedDrops('drops' in files ? files.drops : undefined);
+      legacyDrops.current = 'drops' in files ? files.drops : undefined;
+      setParts('parts' in files ? files.parts : undefined);
+      // A new show from a song starts in Auto; anything opened from a file shows every channel.
+      setView('view' in files && files.view ? files.view : 'blankMs' in files ? 'simple' : 'detailed');
+      setDoorsByHand('doorsByHand' in files && !!files.doorsByHand);
+      setStale(false);
       setBuiltOn(undefined);
       setPeaks(undefined);
       setSaveState('saved');
@@ -361,7 +379,15 @@ export function App() {
       const { meta } = saved;
       await open(
         { id, title: meta.title, source: meta.source, ...(meta.song ? { song: meta.song } : {}), createdAt: meta.createdAt, keep: true },
-        { audio: saved.audio, project: saved.project, range: saved.range, ...(saved.drops ? { drops: saved.drops } : {}) },
+        {
+          audio: saved.audio,
+          project: saved.project,
+          range: saved.range,
+          ...(saved.drops ? { drops: saved.drops } : {}),
+          ...(saved.parts ? { parts: saved.parts } : {}),
+          ...(saved.view ? { view: saved.view } : {}),
+          ...(saved.doorsByHand ? { doorsByHand: true } : {}),
+        },
         token,
       );
       store('lastShow', id);
@@ -561,48 +587,163 @@ export function App() {
     [editor, selectedEffects, song, durationMs],
   );
 
-  // The analysis with the sections shows are built on, for the timeline and the panel.
-  const planned = useMemo<AnalysisState>(
-    () =>
-      analysis.status === 'ready'
-        ? { status: 'ready', analysis: { ...analysis.analysis, sections: planSections(analysis.analysis, 0, analysis.analysis.durationMs, placedDrops) } }
-        : analysis,
-    [analysis, placedDrops],
-  );
-  const drops = useMemo(() => placedDrops ?? (analysis.status === 'ready' ? findDrops(analysis.analysis) : []), [placedDrops, analysis]);
+  // The first arrangement comes from the song. A show that already has
+  // effects wasn't built from it, so all of it counts as made by hand.
+  useEffect(() => {
+    const project = editor.project;
+    if (parts || !doc || !project || analysis.status !== 'ready') return;
+    const a = analysis.analysis;
+    const total = project.frameCount * project.stepTimeMs;
+    let first = fitParts(partsFromSections(planSections(a, 0, a.durationMs, legacyDrops.current)), 0, total);
+    if (project.effects.length) {
+      first = first.map((p) => ({ ...p, edited: true }));
+      setDoorsByHand(true);
+    }
+    setParts(first);
+  }, [parts, doc, editor.project, analysis]);
 
-  /** Replaces the effects in the export range with a generated show (one undo step). */
+  // Hand edits: the parts they touch are kept when the show regenerates.
+  // Coming back (undo, redo) to a generated version restores how it was then.
+  const generatedStates = useRef(new WeakMap<readonly Effect[], Part[] | 'opened'>());
+  const lastEffects = useRef<{ key: string; effects: readonly Effect[] }>(undefined);
+  useEffect(() => {
+    const effects = editor.project?.effects;
+    if (!doc || !effects) return;
+    const prev = lastEffects.current;
+    lastEffects.current = { key: doc.key, effects };
+    if (!prev || prev.key !== doc.key) {
+      generatedStates.current.set(effects, 'opened');
+      return;
+    }
+    if (prev.effects === effects) return;
+    const known = generatedStates.current.get(effects);
+    if (known) {
+      // The arrangement goes back with the lights it was generated from.
+      if (known !== 'opened') setParts(known);
+      else if (!effects.length) setParts((ps) => ps?.map(({ edited: _edited, ...p }) => p));
+      return;
+    }
+    const spans = changedSpans(prev.effects, effects);
+    if (!spans.length) return;
+    setParts((ps) => ps && markEdited(ps, spans));
+    const before = new Set(prev.effects);
+    const after = new Set(effects);
+    const isDoor = (e: Effect) => CHANNELS_BY_ID.get(e.channel)?.kind === 'closure';
+    if (prev.effects.some((e) => !after.has(e) && isDoor(e)) || effects.some((e) => !before.has(e) && isDoor(e))) setDoorsByHand(true);
+  }, [editor.project?.effects, doc]);
+
+  /**
+   * Generates the lights for an arrangement, inside the export range (one
+   * undo step). `all` starts everything over; otherwise parts edited by hand
+   * keep their lights, and hand-made door moves stay.
+   */
+  const runGenerate = useCallback(
+    (plan: Part[], options: GenerateOptions, all: boolean): number => {
+      const project = editor.project;
+      if (!project || !doc || analysis.status !== 'ready') return 0;
+      const { startMs, endMs } = range;
+      const next: Part[] = all ? plan.map(({ edited: _edited, ...p }) => p) : plan;
+      const fresh = generateShow(analysis.analysis, vehicle, project, { ...options, startMs, endMs, parts: next });
+      // Keep what's outside the range, trimming effects that cross its edges.
+      const outside: Effect[] = [];
+      const inside: Effect[] = [];
+      for (const e of project.effects) {
+        if (e.endMs <= startMs || e.startMs >= endMs) {
+          outside.push(e);
+          continue;
+        }
+        if (e.startMs < startMs) outside.push({ ...e, id: `${e.id}a`, endMs: startMs });
+        if (e.endMs > endMs) outside.push({ ...e, id: `${e.id}b`, startMs: endMs });
+        inside.push(e.startMs >= startMs && e.endMs <= endMs ? e : { ...e, startMs: Math.max(e.startMs, startMs), endMs: Math.min(e.endMs, endMs) });
+      }
+      const clipped = next.filter((p) => p.endMs > startMs && p.startMs < endMs).map((p) => ({ ...p, startMs: Math.max(p.startMs, startMs), endMs: Math.min(p.endMs, endMs) }));
+      const keepDoors = !all && doorsByHand;
+      const merged = all ? fresh : keepEdited(clipped, inside, fresh, keepDoors);
+      // Nothing to regenerate (every part is hand-made): only the arrangement changes.
+      const original = new Set<Effect>(project.effects);
+      if (!all && outside.length + merged.length === project.effects.length && [...outside, ...merged].every((e) => original.has(e))) {
+        setParts(next);
+        setStale(false);
+        return 0;
+      }
+      const effects = [...outside, ...merged].sort((a, b) => a.startMs - b.startMs);
+      generatedStates.current.set(effects, next);
+      editor.setEffects(effects, true);
+      editor.select([]);
+      setParts(next);
+      setStale(false);
+      setBuiltOn(doc.key);
+      if (all) setDoorsByHand(false);
+      return fresh.length;
+    },
+    [editor, doc, analysis, range, vehicle, doorsByHand],
+  );
+
+  /** The whole show again, from the Auto-generate button (hand edits included). */
   const generate = useCallback(
     (options: GenerateOptions, first = false) => {
-      const project = editor.project;
-      if (!project || !doc || analysis.status !== 'ready') return;
-      const { startMs, endMs } = range;
-      const generated = generateShow(analysis.analysis, vehicle, project, { ...options, startMs, endMs, ...(placedDrops ? { drops: placedDrops } : {}) });
-      // Keep what's outside the range, trimming effects that cross its edges.
-      const kept = project.effects.flatMap((e): Effect[] => {
-        if (e.endMs <= startMs || e.startMs >= endMs) return [e];
-        const parts: Effect[] = [];
-        if (e.startMs < startMs) parts.push({ ...e, endMs: startMs });
-        if (e.endMs > endMs) parts.push({ ...e, id: parts.length ? `${e.id}b` : e.id, startMs: endMs });
-        return parts;
-      });
-      editor.setEffects([...kept, ...generated].sort((a, b) => a.startMs - b.startMs), true);
-      editor.select([]);
-      setBuiltOn({ key: doc.key, drops: drops.join(',') });
-      playback.seek(startMs);
+      if (!parts) return;
+      const count = runGenerate(parts, options, true);
+      if (!count && analysis.status !== 'ready') return;
+      playback.seek(range.startMs);
+      const car = vehicle.name.replace(/ \d{4}.*/, '');
       if (first) {
         // The moment it comes alive: play it straight away.
         playback.play();
         setToast({
           tone: 'good',
-          message: `Your show is ready: ${generated.length.toLocaleString()} effects for the ${vehicle.name.replace(/ \d{4}.*/, '')}. Tweak anything, try another variation, or take it to the car.`,
+          message: `Your show is ready: ${count.toLocaleString()} effects for the ${car}. Drag parts onto the song to reshape it, or take it to the car.`,
           action: { label: 'Export', onSelect: () => setModal({ kind: 'export' }) },
         });
       } else {
-        setToast({ message: `Generated ${generated.length.toLocaleString()} effects for the ${vehicle.name.replace(/ \d{4}.*/, '')}. Press play to watch; ${MOD_KEY} Z brings the old version back.` });
+        setToast({ message: `Generated ${count.toLocaleString()} effects for the ${car}. Press play to watch; ${MOD_KEY} Z brings the old version back.` });
       }
     },
-    [editor, doc, analysis, range, vehicle, playback, placedDrops, drops],
+    [parts, runGenerate, analysis.status, playback, range.startMs, vehicle],
+  );
+
+  /** A change to the arrangement: regenerates the lights unless auto-regenerate is off. */
+  const changeParts = useCallback(
+    (next: Part[], force = false) => {
+      if (force || autoUpdate) runGenerate(next, loadOptions(), false);
+      else {
+        setParts(next);
+        setStale(true);
+      }
+    },
+    [autoUpdate, runGenerate],
+  );
+
+  const barMs = song && song.bpm > 0 ? 240000 / song.bpm : 2000;
+  const placeAt = useCallback(
+    (kind: PartKind, atMs: number, snap = false) => {
+      if (!parts) return;
+      const bars = song?.downbeats ?? [];
+      const nearest = (t: number) => (bars.length ? bars.reduce((best, b) => (Math.abs(b - t) < Math.abs(best - t) ? b : best), bars[0]!) : t);
+      const placed = placePart(parts, kind, atMs, { ...(snap ? { snap: nearest } : {}), minMs: Math.max(1000, barMs), buildMs: barMs * 4 });
+      if (placed) changeParts(placed.parts);
+    },
+    [parts, song, barMs, changeParts],
+  );
+
+  /** Another take on a part (and the parts linked to it). Asks first when that discards hand edits. */
+  const refresh = useCallback(
+    (id: string, confirmed = false) => {
+      const target = parts?.find((p) => p.id === id);
+      if (!parts || !target) return;
+      const affected = parts.filter((p) => p.id === id || (!target.unlinked && !p.unlinked && p.kind === target.kind));
+      if (!confirmed && affected.some((p) => p.edited)) return setModal({ kind: 'refresh', id });
+      changeParts(refreshPart(parts, id), true);
+    },
+    [parts, changeParts],
+  );
+
+  const changeView = useCallback(
+    (next: ViewMode) => {
+      setView(next);
+      if (next === 'simple') editor.select([]);
+    },
+    [editor],
   );
 
   const changeSelected = useCallback(
@@ -706,6 +847,7 @@ export function App() {
       else if (key === 'm') mirrorSelection();
       else if (key === 'l') setLooping((l) => !l);
       else if (key === 't') setTheater((t) => !t);
+      else if (key === 'v') changeView(view === 'simple' ? 'detailed' : 'simple');
       else if (key === 'g') setGenerateSignal((n) => n + 1);
       else if (key === 'r' && editor.selection.size) repeatSelection(1, song?.beats.length ? 1 : 'span');
       else if (key === '=' || key === '+') zoomRef.current?.(1.5);
@@ -729,7 +871,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playback, modal, editor, doc, selectedEffects, mirrorSelection, repeatSelection, findSong, song, durationMs, show, vehicle, theater]);
+  }, [playback, modal, editor, doc, selectedEffects, mirrorSelection, repeatSelection, findSong, song, durationMs, show, vehicle, theater, view, changeView]);
 
   const timeRef = useRef<HTMLSpanElement>(null);
   useEffect(
@@ -1071,7 +1213,7 @@ export function App() {
                 editor={editor}
                 lead={
                   <GenerateButton
-                    state={planned}
+                    state={analysis}
                     profile={vehicle}
                     rangeLabel={
                       range.startMs <= 0 && range.endMs >= durationMs
@@ -1081,12 +1223,7 @@ export function App() {
                     hasEffects={editor.project?.effects.some((e) => e.endMs > range.startMs && e.startMs < range.endMs) ?? false}
                     onGenerate={generate}
                     openSignal={quickStart ? 0 : generateSignal}
-                    drops={drops}
-                    dropsPlaced={placedDrops !== undefined}
-                    onDropsChange={setPlacedDrops}
-                    playheadMs={() => playback.timeMs()}
-                    onSeek={(t) => playback.seek(t)}
-                    builtOn={builtOn?.key === doc.key ? builtOn.drops : undefined}
+                    generated={builtOn === doc.key}
                   />
                 }
                 hasBeats={!!song?.beats.length}
@@ -1095,6 +1232,21 @@ export function App() {
                 onDelete={() => editor.remove(editor.selection)}
                 onChangeSelected={changeSelected}
                 zoom={(f) => zoomRef.current?.(f)}
+                simple={view === 'simple'}
+                viewToggle={<ViewToggle view={view} onChange={changeView} />}
+                palette={<PartPalette disabled={!parts?.length} onPlace={(kind) => placeAt(kind, playback.timeMs(), true)} />}
+                toolsEnd={
+                  <AutoUpdate
+                    autoUpdate={autoUpdate}
+                    onAutoUpdate={(on) => {
+                      setAutoUpdate(on);
+                      store('autoRegenerate', on ? undefined : '0');
+                      if (on && stale && parts) runGenerate(parts, loadOptions(), false);
+                    }}
+                    stale={stale}
+                    onUpdate={() => parts && runGenerate(parts, loadOptions(), false)}
+                  />
+                }
               />
               <Composer
                 previews={previews}
@@ -1109,8 +1261,14 @@ export function App() {
                 range={range}
                 onRangeChange={setRange}
                 zoomRef={zoomRef}
-                analysis={planned.status === 'ready' ? planned.analysis : undefined}
-                {...(analysis.status === 'ready' ? { drops, onDropsChange: setPlacedDrops } : {})}
+                {...(song ? { analysis: song } : {})}
+                simple={view === 'simple'}
+                {...(parts ? { parts } : {})}
+                onPartsChange={(next, commit) => (commit ? changeParts(next) : setParts(next))}
+                onPlacePart={(kind, atMs) => placeAt(kind, atMs)}
+                onPartChange={(id, patch) => parts && changeParts(updatePart(parts, id, patch))}
+                onPartRefresh={(id) => refresh(id)}
+                onPartRemove={(id) => parts && changeParts(removePart(parts, id))}
               />
               {quickStart && (
                 <div className="quickstart-scrim">
@@ -1204,6 +1362,23 @@ export function App() {
           onClose={closeModal}
           onRename={(title) => {
             rename(modal.show, title);
+            closeModal();
+          }}
+        />
+      )}
+      {modal?.kind === 'refresh' && (
+        <ConfirmDialog
+          title="Start this part over?"
+          message={
+            <>
+              You edited {PARTS[parts?.find((p) => p.id === modal.id)?.kind ?? 'verse'].label.toLowerCase()} parts by hand. Another take replaces those edits with freshly generated lights.{' '}
+              {MOD_KEY} Z brings them back.
+            </>
+          }
+          confirm="Try another"
+          onClose={closeModal}
+          onConfirm={() => {
+            refresh(modal.id, true);
             closeModal();
           }}
         />

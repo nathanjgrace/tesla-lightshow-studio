@@ -81,9 +81,16 @@ interface Props {
   onDelete: () => void;
   onChangeSelected: (change: (e: Effect) => Effect) => void;
   zoom: (factor: number | 'fit') => void;
+  /** Auto view: no drawing tools; the palette of parts takes the second row. */
+  simple?: boolean;
+  palette?: ReactNode;
+  /** Auto view: shown at the end of the toolbar, before zoom. */
+  toolsEnd?: ReactNode;
+  /** The Auto / Manual switch, at the end of the second row. */
+  viewToggle?: ReactNode;
 }
 
-export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDelete, onChangeSelected, zoom }: Props) {
+export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDelete, onChangeSelected, zoom, simple, palette, toolsEnd, viewToggle }: Props) {
   const selected = editor.project?.effects.filter((e) => editor.selection.has(e.id)) ?? [];
   const single = selected.length === 1 ? selected[0] : undefined;
   const families = new Set(selected.map((e) => isClosureKind(e.kind)));
@@ -95,6 +102,8 @@ export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDele
     <div className="composer-bar">
       <div className="composer-tools">
       {lead}
+      {!simple && (
+      <>
       <div className="tool-group" role="group" aria-label="Light effects">
         <span className="tool-group-label">Lights</span>
         {LIGHT_BRUSHES.map((b) => (
@@ -122,25 +131,32 @@ export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDele
           </IconButton>
         ))}
       </div>
+      </>
+      )}
       <div className="tool-group" role="group" aria-label="Editing">
-        <IconButton title={editor.snap ? 'Snapping to the beat grid. Hold Alt to place freely' : 'Snap to the beat grid'} active={editor.snap} onClick={() => editor.setSnap(!editor.snap)}>
+        {!simple && <IconButton title={editor.snap ? 'Snapping to the beat grid. Hold Alt to place freely' : 'Snap to the beat grid'} active={editor.snap} onClick={() => editor.setSnap(!editor.snap)}>
           <Magnet size={15} />
-        </IconButton>
+        </IconButton>}
         <IconButton title="Undo (Ctrl Z)" onClick={editor.undo} disabled={!editor.canUndo}>
           <Undo2 size={15} />
         </IconButton>
         <IconButton title="Redo (Ctrl Shift Z)" onClick={editor.redo} disabled={!editor.canRedo}>
           <Redo2 size={15} />
         </IconButton>
-        <IconButton title="Copy to the other side of the car (M)" onClick={onMirror} disabled={selected.length === 0}>
-          <FlipHorizontal2 size={15} />
-        </IconButton>
-        <IconButton title="Delete (Del)" onClick={onDelete} disabled={selected.length === 0}>
-          <Trash2 size={15} />
-        </IconButton>
+        {!simple && (
+          <>
+            <IconButton title="Copy to the other side of the car (M)" onClick={onMirror} disabled={selected.length === 0}>
+              <FlipHorizontal2 size={15} />
+            </IconButton>
+            <IconButton title="Delete (Del)" onClick={onDelete} disabled={selected.length === 0}>
+              <Trash2 size={15} />
+            </IconButton>
+          </>
+        )}
       </div>
 
-      <div className="tool-group push-right" role="group" aria-label="Zoom">
+      {simple && toolsEnd && <div className="push-right">{toolsEnd}</div>}
+      <div className={`tool-group${simple && toolsEnd ? '' : ' push-right'}`} role="group" aria-label="Zoom">
         <IconButton title="Zoom out (-)" onClick={() => zoom(1 / 1.5)}>
           <ZoomOut size={15} />
         </IconButton>
@@ -152,8 +168,10 @@ export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDele
         </IconButton>
       </div>
       </div>
-      <div className="inspector">
-        {single ? (
+      <div className={`inspector${simple ? ' simple' : ''}`}>
+        {simple ? (
+          palette
+        ) : single ? (
           <>
             <span className="inspector-channel">{CHANNELS_BY_ID.get(single.channel)?.name}</span>
             <select
@@ -226,7 +244,8 @@ export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDele
             Drag on a row to draw · drag an effect to move it, its edges to resize · right-click for more · <kbd>?</kbd> all shortcuts
           </span>
         )}
-        {selected.length > 0 && <RepeatButton hasBeats={hasBeats} onRepeat={onRepeat} />}
+        {!simple && selected.length > 0 && <RepeatButton hasBeats={hasBeats} onRepeat={onRepeat} />}
+        {viewToggle}
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 // Three stores, all keyed by show id: `meta` (small, for lists), `shows`
 // (the project, rewritten as you edit) and `audio` (the song, written once).
 
+import type { Part } from '../core/arrange';
 import type { Project } from '../core/project';
 import type { SongInfo } from '../core/songSearch';
 
@@ -23,8 +24,14 @@ export interface ShowMeta {
 export interface ShowBody {
   project: Project;
   range: { startMs: number; endMs: number };
-  /** Drops placed for Auto-generate, when the user has moved them. */
+  /** Drops placed by hand in older versions; turned into `parts` when the show is opened. */
   drops?: number[];
+  /** The arrangement Auto-generate works from. */
+  parts?: Part[];
+  /** Simple hides the channel rows and tools. */
+  view?: 'simple' | 'detailed';
+  /** Door moves were edited by hand: regenerating a part leaves them alone. */
+  doorsByHand?: boolean;
 }
 
 export interface SavedShow extends ShowBody {
@@ -152,8 +159,8 @@ export async function duplicateShow(id: string): Promise<ShowMeta | undefined> {
   if (!show) return undefined;
   const now = Date.now();
   const meta: ShowMeta = { ...show.meta, id: newShowId(), title: `${show.meta.title} copy`, createdAt: now, savedAt: now };
-  const { project, range, drops } = show;
-  await saveShow(meta, { project, range, ...(drops ? { drops } : {}) }, show.audio);
+  const { project, range, drops, parts, view, doorsByHand } = show;
+  await saveShow(meta, { project, range, ...(drops ? { drops } : {}), ...(parts ? { parts } : {}), ...(view ? { view } : {}), ...(doorsByHand ? { doorsByHand } : {}) }, show.audio);
   return meta;
 }
 

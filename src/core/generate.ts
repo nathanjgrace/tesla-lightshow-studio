@@ -20,6 +20,7 @@
 // effects, so the result is ordinary editable effects.
 
 import type { Analysis, Note, Onset, Section, SectionKind } from './analysis';
+import type { Part, PartKind } from './arrange';
 import { CHANNELS_BY_ID } from './channels';
 import { newEffectId, type Effect, type EffectKind } from './project';
 import type { VehicleProfile } from './vehicles';
@@ -48,6 +49,12 @@ export interface GenerateOptions {
    * the song (findDrops). Each starts a peak, with a build into it.
    */
   drops?: readonly number[];
+  /**
+   * The arrangement to choreograph (arrange.ts). With it, the song's own
+   * sections and `drops` are ignored: each part is choreographed by its kind,
+   * with its own variation and intensity.
+   */
+  parts?: readonly Part[];
 }
 
 export const DEFAULT_OPTIONS: GenerateOptions = { style: 'balanced', intensity: 0.6, closures: true, seed: 1 };
@@ -145,7 +152,7 @@ class Painter {
   }
 }
 
-const hashKind = (kind: SectionKind) => [...kind].reduce((h, c) => h + c.charCodeAt(0), 0);
+const hashKind = (kind: string) => [...kind].reduce((h, c) => h + c.charCodeAt(0), 0);
 
 /** Deterministic random numbers (mulberry32). */
 function random(seed: number): () => number {
@@ -250,15 +257,69 @@ function autoSections(a: Analysis, startMs: number, endMs: number): Section[] {
 
 type Level = 'low' | 'mid' | 'high';
 
-const LEVELS: Record<SectionKind, Level> = {
+const LEVELS: Record<SectionKind | PartKind, Level> = {
   intro: 'low',
   outro: 'low',
   break: 'low',
+  minimal: 'low',
+  dark: 'low',
+  breakdown: 'low',
+  solo: 'low',
   verse: 'mid',
+  prechorus: 'mid',
+  bridge: 'mid',
+  hits: 'mid',
   build: 'mid',
   chorus: 'high',
   drop: 'high',
+  finale: 'high',
 };
+
+/** How loud each kind of part counts as, for choosing where the big door moves go. */
+const PART_ENERGY: Record<PartKind, number> = {
+  dark: 0,
+  intro: 0.3,
+  minimal: 0.3,
+  outro: 0.3,
+  breakdown: 0.35,
+  solo: 0.45,
+  verse: 0.6,
+  bridge: 0.6,
+  hits: 0.6,
+  prechorus: 0.65,
+  build: 0.7,
+  chorus: 0.85,
+  drop: 1,
+  finale: 1,
+};
+
+/** A stretch of the show as the choreographer sees it: a song section or a part of the arrangement. */
+interface Sec {
+  startMs: number;
+  endMs: number;
+  kind: PartKind;
+  energy: number;
+  /** Seeds this stretch's choices. */
+  variation: number;
+  /** 0..1: how busy. */
+  busy: number;
+  /** Doors, windows and mirrors may move. */
+  doors: boolean;
+  /** Starts with a beat of darkness and every light at once. */
+  flash: boolean;
+  /** From an arrangement: takes the per-part touches (twinkles, fills, snare patterns). */
+  arranged: boolean;
+}
+
+/** The choices a variation makes for one stretch. */
+interface Flavor {
+  side: number;
+  snare: 'alternate' | 'both' | 'frontBack';
+  fill: 'none' | 'sweep' | 'strobe';
+  bigKicks: 'accents' | 'all';
+  reverse: boolean;
+  rnd: () => number;
+}
 
 /** Lights start a frame early: a light that's on as the sound lands reads as on the beat. */
 const LEAD_MS = 20;
@@ -358,7 +419,8 @@ class Choreographer {
   private readonly has: (id: string) => boolean;
   private readonly ramps: (id: string) => boolean;
   private readonly beatMs: number;
-  private readonly busyness: number;
+  private busyness: number;
+  private readonly baseBusyness: number;
   private readonly ins: Instruments;
   /** When each light last switched on, to keep flashes apart. */
   private readonly lastOn = new Map<string, number>();
@@ -380,7 +442,7 @@ class Choreographer {
     this.ramps = (id) => ids.get(id)?.kind === 'ramping' && !(leads && /Channel[56]$/.test(id));
     this.beatMs = a.bpm > 0 ? 60000 / a.bpm : 500;
     const styleBoost = opts.style === 'party' ? 0.25 : opts.style === 'smooth' ? -0.25 : 0;
-    this.busyness = Math.min(1, Math.max(0, opts.intensity + styleBoost));
+    this.busyness = this.baseBusyness = Math.min(1, Math.max(0, opts.intensity + styleBoost));
     // Variations: the ladder can run either way, the bar can grow inward.
     const ins = instruments(profile);
     if (this.rnd() < 0.5) ins.melody.reverse();
@@ -442,35 +504,130 @@ class Choreographer {
     return (this.a.notes ?? []).filter((n) => n.startMs >= s.startMs && n.startMs < s.endMs && n.startMs >= this.startMs && n.startMs < this.endMs && n.strength > minStrength);
   }
 
-  private planned: Section[] | undefined;
+  private planned: Sec[] | undefined;
 
-  private sections(): Section[] {
-    return (this.planned ??= planSections(this.a, this.startMs, this.endMs, this.opts.drops));
+  private sections(): Sec[] {
+    if (this.planned) return this.planned;
+    const parts = this.opts.parts;
+    if (parts) {
+      const clamp = (x: number) => Math.min(1, Math.max(0, x));
+      return (this.planned = parts
+        .map((p): Sec => ({
+          startMs: Math.max(p.startMs, this.startMs),
+          endMs: Math.min(p.endMs, this.endMs),
+          kind: p.kind,
+          energy: PART_ENERGY[p.kind],
+          variation: this.opts.seed * 31 + p.variation,
+          busy: clamp(this.baseBusyness + (p.intensity === 'high' ? 0.25 : p.intensity === 'low' ? -0.25 : 0)),
+          doors: p.doors !== false,
+          flash: (p.kind === 'drop' || p.kind === 'finale') && p.startMs > this.startMs,
+          arranged: true,
+        }))
+        .filter((s) => s.endMs - s.startMs > 200));
+    }
+    const plan = planSections(this.a, this.startMs, this.endMs, this.opts.drops);
+    return (this.planned = plan.map((s, i): Sec => {
+      const prev = plan[i - 1];
+      const high = LEVELS[s.kind] === 'high';
+      const placed = s.kind === 'drop' && this.opts.drops !== undefined;
+      return {
+        startMs: s.startMs,
+        endMs: s.endMs,
+        kind: s.kind === 'break' ? 'minimal' : s.kind,
+        energy: s.energy,
+        variation: this.opts.seed,
+        busy: this.baseBusyness,
+        doors: true,
+        flash: high && s.startMs > this.startMs && (placed || (!!prev && LEVELS[prev.kind] !== 'high')),
+        arranged: false,
+      };
+    }));
+  }
+
+  /** What this stretch's variation chooses. Song sections (no arrangement) keep the plain look. */
+  private flavor(s: Sec): Flavor {
+    const rnd = random(Math.imul(s.variation + 1, 2654435761) + hashKind(s.kind));
+    if (!s.arranged) return { side: (hashKind(s.kind) + this.opts.seed) % 2, snare: 'alternate', fill: 'none', bigKicks: 'accents', reverse: false, rnd };
+    const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)]!;
+    const high = LEVELS[s.kind] === 'high';
+    return {
+      side: rnd() < 0.5 ? 0 : 1,
+      snare: pick(['alternate', 'alternate', 'both', 'frontBack'] as const),
+      fill: pick(high && this.opts.style !== 'smooth' ? (['sweep', 'strobe', 'none'] as const) : (['none', 'sweep'] as const)),
+      bigKicks: s.kind === 'drop' ? 'all' : pick(['accents', 'accents', 'all'] as const),
+      reverse: rnd() < 0.5,
+      rnd,
+    };
   }
 
   /**
-   * The car stays dark between sounds, so each hit stands out. Every section
-   * kind is choreographed the same way each time it comes round, so the
-   * second chorus looks like the first.
+   * The car stays dark between sounds, so each hit stands out. Every kind of
+   * part is choreographed the same way each time it comes round (for one
+   * variation), so the second chorus looks like the first.
    */
   lights(): void {
-    const sections = this.sections();
-    sections.forEach((s, i) => {
+    for (const s of this.sections()) {
+      this.busyness = s.busy;
+      const f = this.flavor(s);
       const level = LEVELS[s.kind];
-      // Which side the snare starts on, fixed per kind of section.
-      const side = (hashKind(s.kind) + this.opts.seed) % 2;
-      if (level === 'low') this.calm(s);
-      else if (s.kind === 'build') this.build(s, side);
-      else this.groove(s, level === 'high', side);
-      this.interior(s, level);
-      const prev = sections[i - 1];
-      const placed = s.kind === 'drop' && this.opts.drops !== undefined;
-      if (level === 'high' && s.startMs > this.startMs && (placed || (prev && LEVELS[prev.kind] !== 'high'))) this.drop(s.startMs);
-    });
+      switch (s.kind) {
+        case 'dark':
+          break;
+        case 'intro':
+          this.calm(s);
+          if (s.arranged) this.twinkle(s, f);
+          break;
+        case 'minimal':
+          this.calm(s);
+          break;
+        case 'breakdown':
+          this.halfTime(s);
+          break;
+        case 'solo':
+          this.solo(s);
+          break;
+        case 'hits':
+          this.stabs(s);
+          break;
+        case 'bridge':
+          this.orbit(s, f);
+          break;
+        case 'prechorus':
+          this.lift(s, f);
+          break;
+        case 'build':
+          this.build(s, f.side);
+          break;
+        case 'outro': {
+          if (!s.arranged) {
+            this.calm(s);
+            break;
+          }
+          const body = { ...s, endMs: Math.max(s.startMs, s.endMs - this.endingMs(s)) };
+          if (s.busy > this.baseBusyness) this.groove(body, true, f);
+          else this.calm(body);
+          this.ending(s, false);
+          break;
+        }
+        case 'finale':
+          this.groove({ ...s, endMs: Math.max(s.startMs, s.endMs - this.endingMs(s)) }, true, f);
+          this.ending(s, true);
+          break;
+        default:
+          this.groove(s, level === 'high', f);
+      }
+      if (s.kind !== 'dark') this.interior(s, level);
+    }
+    // Dark means dark: no fades trailing in from the part before.
+    for (const s of this.sections()) {
+      if (s.kind === 'dark') for (const id of this.exterior()) this.painter.paint(id, s.startMs, s.endMs, 'off');
+    }
+    for (const s of this.sections()) if (s.flash) this.drop(s.startMs);
+    this.busyness = this.baseBusyness;
   }
 
   /** Intros, breaks and outros: the melody alone, softly; strong kicks only. */
-  private calm(s: Section): void {
+  private calm(s: Sec): void {
     const notes = this.notesIn(s);
     this.melody(s, notes, true);
     for (const k of this.hitsIn(s, 'low', 0.75)) this.light(this.pair('InnerMainBeam'), k.timeMs - LEAD_MS, k.timeMs + this.kickMs(), true);
@@ -486,7 +643,9 @@ class Choreographer {
   }
 
   /** Verses, choruses and drops: kick, snare, melody, and hi-hats in the big sections. */
-  private groove(s: Section, big: boolean, side: number): void {
+  private groove(s: Sec, big: boolean, f: Flavor): void {
+    if (s.endMs - s.startMs < 200) return;
+    const side = f.side;
     const smooth = this.opts.style === 'smooth';
     const party = this.opts.style === 'party';
     const kickMs = this.kickMs();
@@ -495,13 +654,16 @@ class Choreographer {
     for (const k of this.hitsIn(s, 'low', (big ? 0.6 : 0.7) - this.busyness * 0.35)) {
       // Smooth: the kicks on bar starts only, with a longer fade.
       if (smooth && !onDownbeat(k.timeMs)) continue;
-      const ids = [...this.ins.kick, ...(big && (onDownbeat(k.timeMs) || k.strength > 0.8) ? this.ins.bigKick : [])];
+      const ids = [...this.ins.kick, ...(big && (f.bigKicks === 'all' || onDownbeat(k.timeMs) || k.strength > 0.8) ? this.ins.bigKick : [])];
       this.light(ids, k.timeMs - LEAD_MS, k.timeMs + kickMs * (smooth ? 1.6 : 1), true);
       this.rearBarHit(k.timeMs - LEAD_MS, k.timeMs + kickMs, k.strength);
     }
     let i = side;
+    const [left, right] = this.ins.snare;
+    const frontBack: [string[], string[]] = [[...left, ...right].filter((id) => /Front/.test(id)), [...left, ...right].filter((id) => !/Front/.test(id))];
+    const turns = f.snare === 'frontBack' && frontBack[0].length && frontBack[1].length ? frontBack : this.ins.snare;
     for (const sn of this.hitsIn(s, 'mid', (big ? 0.65 : 0.75) - this.busyness * 0.35)) {
-      const ids = smooth || (party && big) ? [...this.ins.snare[0], ...this.ins.snare[1]] : this.ins.snare[i++ % 2]!;
+      const ids = smooth || (party && big) || f.snare === 'both' ? [...left, ...right] : turns[i++ % 2]!;
       this.light(ids, sn.timeMs - LEAD_MS, sn.timeMs + Math.max(90, Math.min(200, this.beatMs * 0.3)), smooth);
     }
     if (this.ins.hat && !smooth && (big ? this.busyness > 0.45 : party)) {
@@ -511,6 +673,7 @@ class Choreographer {
       }
     }
     this.melody(s, this.notesIn(s, 0.45 - this.busyness * 0.2), smooth);
+    if (f.fill !== 'none') this.fills(s, f);
     if (big && party && this.has('leftFrontFog') && !this.ins.hat?.[0].includes('leftFrontFog')) {
       // Party: the fogs strobe through the last bar of each phrase.
       const bars = this.barsIn(s);
@@ -526,7 +689,7 @@ class Choreographer {
    * as the note lasts. Pitch range is taken per section, so every section
    * uses the whole ladder.
    */
-  private melody(s: Section, notes: Note[], soft: boolean): void {
+  private melody(s: { startMs: number; endMs: number }, notes: Note[], soft: boolean): void {
     if (!notes.length) return;
     const pitches = notes.map((n) => n.pitch).sort((a, b) => a - b);
     const lo = pitches[Math.floor(pitches.length * 0.05)]!;
@@ -576,7 +739,7 @@ class Choreographer {
   }
 
   /** Builds: the drums carry on while a chase climbs the ladder, faster toward the drop. */
-  private build(s: Section, side: number): void {
+  private build(s: Sec, side: number): void {
     const steps = this.ins.melody.length ? this.ins.melody : [this.pair('OuterMainBeam')].filter((x) => x.length);
     const length = s.endMs - s.startMs;
     let t = this.barsIn(s)[0] ?? s.startMs;
@@ -613,6 +776,137 @@ class Choreographer {
     }
   }
 
+  /** The exterior lights, in order around the car from the front left. */
+  private ring(): string[][] {
+    return [
+      this.only('leftInnerMainBeam', 'leftSignature'),
+      this.only('rightInnerMainBeam', 'rightSignature'),
+      this.only('rightFrontTurn', 'rightFrontFog'),
+      this.only('rightSideRepeater', 'rightSideMarker'),
+      this.only('rightRearTurn', 'rightTail'),
+      this.only('brakeLights'),
+      this.only('leftTail', 'leftRearTurn'),
+      this.only('leftSideRepeater', 'leftSideMarker'),
+      this.only('leftFrontTurn', 'leftFrontFog'),
+    ].filter((g) => g.length);
+  }
+
+  private exterior(): string[] {
+    return this.profile.channels.filter((c) => c.kind !== 'closure' && c.kind !== 'rgb').map((c) => c.id);
+  }
+
+  /** Intros: small lights sparkle here and there between the beats. */
+  private twinkle(s: Sec, f: Flavor): void {
+    const small = [...this.pair('AuxPark'), ...this.pair('FrontFog'), ...this.pair('SideMarker'), ...this.pair('SideRepeater'), ...this.only('licensePlate')];
+    if (!small.length) return;
+    const step = Math.max(MIN_FLASH_PERIOD_MS, this.beatMs / 2);
+    const chance = 0.3 + this.busyness * 0.4;
+    for (let t = this.barsIn(s)[0] ?? s.startMs; t < s.endMs - step; t += step) {
+      if (f.rnd() > chance) continue;
+      const id = small[Math.floor(f.rnd() * small.length)]!;
+      this.light([id], t - LEAD_MS, t + step * 0.6);
+    }
+  }
+
+  /** Breakdowns: half-time. Kicks on bar starts with a long fade, the strongest snares on both sides, the tune softly. */
+  private halfTime(s: Sec): void {
+    const kickMs = this.kickMs() * 1.8;
+    for (const t of this.barsIn(s)) this.light(this.ins.kick, t - LEAD_MS, t + kickMs, true);
+    for (const sn of this.hitsIn(s, 'mid', 0.85 - this.busyness * 0.2)) this.light([...this.ins.snare[0], ...this.ins.snare[1]], sn.timeMs - LEAD_MS, sn.timeMs + 180, true);
+    this.melody(s, this.notesIn(s, 0.4), true);
+  }
+
+  /** Solos: the tune alone, every note of it. */
+  private solo(s: Sec): void {
+    const notes = this.notesIn(s, 0.12);
+    if (notes.length >= this.barsIn(s).length) this.melody(s, notes, false);
+    else this.calm(s);
+  }
+
+  /** Hits: dark, except that every light answers the big accents. */
+  private stabs(s: Sec): void {
+    const all = this.exterior();
+    const floor = 0.9 - this.busyness * 0.25;
+    let last = -Infinity;
+    let count = 0;
+    for (const o of this.a.onsets) {
+      if (o.timeMs < s.startMs || o.timeMs >= s.endMs - 100 || o.strength < floor || o.timeMs - last < Math.max(400, this.beatMs)) continue;
+      last = o.timeMs;
+      count++;
+      this.light(all, o.timeMs - LEAD_MS, o.timeMs + this.kickMs(), true);
+    }
+    // No accents to answer: the first beat of every other bar.
+    if (!count) this.barsIn(s).forEach((t, i) => i % 2 === 0 && this.light(all, t - LEAD_MS, t + this.kickMs(), true));
+  }
+
+  /** Bridges: one light after another, around the car, a step every half beat. */
+  private orbit(s: Sec, f: Flavor): void {
+    const ring = this.ring();
+    if (ring.length < 3) return this.groove(s, false, f);
+    if (f.reverse) ring.reverse();
+    const step = Math.max(MIN_FLASH_PERIOD_MS, this.beatMs / 2);
+    // Busier bridges send a second light round, opposite the first.
+    const twin = this.busyness > 0.6;
+    let i = Math.floor(f.rnd() * ring.length);
+    for (let t = this.barsIn(s)[0] ?? s.startMs; t < s.endMs - step / 2; t += step, i++) {
+      this.light(ring[i % ring.length]!, t - LEAD_MS, t + step * 0.85, true);
+      if (twin) this.light(ring[(i + Math.floor(ring.length / 2)) % ring.length]!, t - LEAD_MS, t + step * 0.85, true);
+    }
+  }
+
+  /** Pre-choruses: lighter than the verse. The tune, the snare, and kicks on bar starts only. */
+  private lift(s: Sec, f: Flavor): void {
+    for (const t of this.barsIn(s)) this.light(this.ins.kick, t - LEAD_MS, t + this.kickMs(), true);
+    let i = f.side;
+    for (const sn of this.hitsIn(s, 'mid', 0.75 - this.busyness * 0.3)) this.light(this.ins.snare[i++ % 2]!, sn.timeMs - LEAD_MS, sn.timeMs + Math.max(90, Math.min(200, this.beatMs * 0.3)));
+    this.melody(s, this.notesIn(s, 0.35 - this.busyness * 0.2), false);
+  }
+
+  /** The last bar of every four-bar phrase: a sweep across the front, or a strobe on the small lights. */
+  private fills(s: Sec, f: Flavor): void {
+    const bars = this.barsIn(s);
+    const front = [this.only('leftFrontTurn'), this.only('leftFrontFog', 'leftAuxPark'), this.only('leftSignature'), this.only('rightSignature'), this.only('rightFrontFog', 'rightAuxPark'), this.only('rightFrontTurn')].filter((g) => g.length);
+    if (f.reverse) front.reverse();
+    for (let b = 3; b < bars.length; b += 4) {
+      const from = bars[b]! + this.beatMs * 2;
+      const until = Math.min(s.endMs, bars[b]! + this.beatMs * 4);
+      if (until - from < this.beatMs) continue;
+      if (f.fill === 'strobe') {
+        for (const id of [...this.pair('AuxPark'), ...this.pair('SideMarker')]) this.painter.paint(id, from, until, 'strobe', Math.max(MIN_STROBE_PERIOD_MS, this.beatMs / 2));
+      } else if (front.length > 2) {
+        const step = (until - from) / front.length;
+        front.forEach((ids, k) => this.light(ids, from + k * step - LEAD_MS, from + (k + 1) * step));
+      }
+    }
+  }
+
+  /** How long a finale or outro takes to finish: two bars, at most four seconds. */
+  private endingMs(s: Sec): number {
+    return Math.min(4000, this.beatMs * 8, (s.endMs - s.startMs) / 2);
+  }
+
+  /**
+   * The finish: the lights that can fade glow and then die away over two
+   * seconds, so the show ends smoothly. A finale lands one last hit on every
+   * light first.
+   */
+  private ending(s: Sec, hit: boolean): void {
+    const from = s.endMs - this.endingMs(s);
+    const fadeMs = Math.min(2000, s.endMs - from);
+    const all = this.exterior();
+    if (hit) for (const id of all) this.painter.paint(id, from - LEAD_MS, from + this.beatMs, 'on');
+    for (const id of all) {
+      if (!this.ramps(id)) {
+        if (hit) this.painter.paint(id, from + this.beatMs, s.endMs, 'off');
+        continue;
+      }
+      const glow = hit || this.ins.melody.flat().includes(id) || /Signature|Tail$/.test(id);
+      if (!glow) continue;
+      this.painter.paint(id, from - LEAD_MS, s.endMs - fadeMs, 'on');
+      this.painter.paint(id, s.endMs - fadeMs, s.endMs, fadeMs >= 2000 ? 'off2000' : fadeMs >= 1000 ? 'off1000' : 'off500');
+    }
+  }
+
   /** Into a drop: half a beat of darkness, then every light at once for a beat. */
   private drop(t: number): void {
     const exterior = this.profile.channels.filter((c) => c.kind !== 'closure' && c.kind !== 'rgb').map((c) => c.id);
@@ -627,7 +921,7 @@ class Choreographer {
   }
 
   /** The interior light changes color with the song's sections: blue when calm, purple, then red at the peaks. */
-  private interior(s: Section, level: Level): void {
+  private interior(s: Sec, level: Level): void {
     const colors: Record<Level, ('Red' | 'Green' | 'Blue')[]> = { low: ['Blue'], mid: ['Red', 'Blue'], high: ['Red'] };
     for (const base of ['centerFrontDisplay', 'leftFrontAccent', 'rightFrontAccent', 'centerFrontAccent', 'leftRearAccent', 'rightRearAccent']) {
       for (const c of colors[level]) if (this.has(`${base}${c}`)) this.painter.paint(`${base}${c}`, s.startMs, s.endMs, 'on');
@@ -638,7 +932,7 @@ class Choreographer {
 
   closures(): void {
     const sections = this.sections();
-    const peaks = sections.filter((s) => LEVELS[s.kind] === 'high');
+    const peaks = sections.filter((s) => LEVELS[s.kind] === 'high' && s.doors);
     const firstPeak = peaks[0];
     const lastPeak = peaks[peaks.length - 1];
     const party = this.opts.style === 'party';
@@ -698,7 +992,7 @@ class Choreographer {
       let lastMove = -Infinity;
       for (const s of sections) {
         if (moves + 2 > 18) break;
-        if (s.kind !== 'build') continue;
+        if (s.kind !== 'build' || !s.doors) continue;
         const fold = snap(s.startMs);
         const unfold = snap(s.endMs - this.beatMs * 2);
         if (unfold - fold < 3000 || fold - lastMove < 3000) continue;

@@ -8,7 +8,8 @@
 // to seek. Alt disables snapping.
 
 import { useEffect, useRef, useState } from 'react';
-import type { Analysis, SectionKind } from '../core/analysis';
+import type { Analysis } from '../core/analysis';
+import { moveBoundary, PARTS, type Part, type PartKind } from '../core/arrange';
 import { CHANNELS_BY_ID } from '../core/channels';
 import { decodeClosure, type ClosureCommand } from '../core/encoding';
 import type { FseqFile } from '../core/fseq';
@@ -21,6 +22,7 @@ import type { Playback } from './playback';
 import type { Editor } from './useEditor';
 import type { ChannelPreviews } from './channelPreviews';
 import { channelFacts } from './channelInfo';
+import { PART_DRAG_TYPE, PartCard } from './Arrange';
 
 const LABEL_W = 206;
 /** Channel thumbnail beside each label. */
@@ -31,7 +33,12 @@ const ROW_H = 20;
 const GROUP_H = 26;
 /** Closure rows are taller: they show how far open the closure is and take a target height for moves. */
 const CLOSURE_H = 36;
-const HEADER_H = RULER_H + WAVE_H;
+/** The arrangement: the song's parts, under the waveform. */
+const PARTS_H = 24;
+const PARTS_Y = RULER_H + WAVE_H;
+const HEADER_H = RULER_H + WAVE_H + PARTS_H;
+/** Summary rows in the simple view. */
+const SUMMARY_H = 44;
 const EDGE_PX = 6;
 
 const C = {
@@ -73,7 +80,8 @@ const GROUP_LABELS: Record<ChannelGroup, string> = {
 
 type Row =
   | { type: 'group'; label: string }
-  | { type: 'light'; label: string; ids: string[]; color: string; note?: string; editable: boolean }
+  | { type: 'light'; label: string; ids: string[]; color: string; note?: string; editable: boolean; summary?: boolean }
+  | { type: 'moves'; label: string; ids: string[] }
   | { type: 'closure'; label: string; id: string; editable: true }
   | { type: 'rgb'; label: string; ids: [string, string, string]; note?: string };
 
@@ -83,7 +91,20 @@ function lightColor(id: string, group: ChannelGroup): string {
   return C.white;
 }
 
-export function buildRows(profile: VehicleProfile): Row[] {
+/** The simple view: one row each for the front lights, the rear lights and everything that moves. */
+function summaryRows(profile: VehicleProfile): Row[] {
+  const lights = (group: ChannelGroup) => profile.channels.filter((c) => c.group === group && c.kind !== 'closure' && c.kind !== 'rgb').map((c) => c.id);
+  const closures = profile.channels.filter((c) => c.kind === 'closure').map((c) => c.id);
+  const rows: Row[] = [
+    { type: 'light', label: 'Front lights', ids: lights('front'), color: C.white, editable: false, summary: true },
+    { type: 'light', label: 'Rear lights', ids: lights('rear'), color: C.red, editable: false, summary: true },
+  ];
+  if (closures.length) rows.push({ type: 'moves', label: 'Doors & windows', ids: closures });
+  return rows.filter((r) => r.type !== 'light' || r.ids.length > 0);
+}
+
+export function buildRows(profile: VehicleProfile, simple = false): Row[] {
+  if (simple) return summaryRows(profile);
   const rows: Row[] = [];
   const merged = new Map<string, Extract<Row, { type: 'light' }>>();
   let group: ChannelGroup | undefined;
@@ -120,7 +141,7 @@ export function buildRows(profile: VehicleProfile): Row[] {
 /** Every channel a row shows. */
 const rowIds = (r: Row): string[] => (r.type === 'closure' ? [r.id] : r.type === 'group' ? [] : r.ids);
 
-const rowHeight = (r: Row) => (r.type === 'group' ? GROUP_H : r.type === 'closure' ? CLOSURE_H : ROW_H);
+const rowHeight = (r: Row) => (r.type === 'group' ? GROUP_H : r.type === 'closure' ? CLOSURE_H : r.type === 'moves' || (r.type === 'light' && r.summary) ? SUMMARY_H : ROW_H);
 const rowChannel = (r: Row): string | undefined =>
   r.type === 'closure' ? r.id : r.type === 'light' && r.editable ? r.ids[0] : undefined;
 
@@ -168,20 +189,18 @@ interface Props {
   previews?: ChannelPreviews;
   /** Mirrors the selection to the other side of the car. */
   onMirror?: () => void;
-  /** Where Auto-generate lands its drops: markers on the music, dragged to move them. */
-  drops?: readonly number[];
-  onDropsChange?: (drops: number[]) => void;
+  /** The arrangement: the song's parts, drawn under the music. */
+  parts?: readonly Part[];
+  /** A boundary is being dragged (`commit` false) or was let go (true). */
+  onPartsChange?: (parts: Part[], commit: boolean) => void;
+  /** A part kind was dropped on the song. */
+  onPlacePart?: (kind: PartKind, atMs: number) => void;
+  onPartChange?: (id: string, patch: Partial<Pick<Part, 'kind' | 'intensity' | 'doors' | 'unlinked'>>) => void;
+  onPartRefresh?: (id: string) => void;
+  onPartRemove?: (id: string) => void;
+  /** Summary rows only: no channels, no drawing. */
+  simple?: boolean;
 }
-
-const SECTION_COLORS: Record<SectionKind, string> = {
-  intro: '#5b6b86',
-  verse: '#4f7de6',
-  build: '#c58b2a',
-  chorus: '#e04f72',
-  drop: '#ff3b3b',
-  break: '#5b6b86',
-  outro: '#5b6b86',
-};
 
 export function Composer(props: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -193,8 +212,10 @@ export function Composer(props: Props) {
   const [hover, setHover] = useState<{ row: Row; top: number; bottom: number }>();
   /** Right-click menu: on an effect (acts on the selection) or on an empty spot of a row. */
   const [menu, setMenu] = useState<{ x: number; y: number; channel: string; timeMs: number; onEffect: boolean }>();
-  /** Right-click on the music: add a drop there, or remove the one under the pointer. */
-  const [dropMenu, setDropMenu] = useState<{ x: number; y: number; timeMs: number; index?: number }>();
+  /** The part whose card is open. */
+  const [card, setCard] = useState<{ id: string; x: number }>();
+  const cardId = useRef<string>(undefined);
+  cardId.current = card?.id;
 
   useEffect(() => {
     const el = host.current!;
@@ -208,6 +229,7 @@ export function Composer(props: Props) {
     let dpr = 1;
     let playheadMs = data.current.playback.timeMs();
     let rowsFor: VehicleProfile | undefined;
+    let rowsSimple = false;
     let rows: Row[] = [];
     let rowTops: number[] = [];
     let contentH = 0;
@@ -218,7 +240,8 @@ export function Composer(props: Props) {
     // Pointer drag in progress (declared early: drawing reads createPreview).
     type Drag =
       | { kind: 'seek' }
-      | { kind: 'drop'; index: number; moved: boolean; x0: number }
+      | { kind: 'part'; index: number; x0: number }
+      | { kind: 'partEdge'; index: number; moved: boolean; x0: number; before: readonly Part[] }
       | { kind: 'range'; which: 'start' | 'end' | 'move'; grabMs: number; startMs: number; endMs: number }
       | { kind: 'create'; row: number; channel: string; anchorMs: number; moved: boolean; targetPct: number }
       | {
@@ -242,6 +265,8 @@ export function Composer(props: Props) {
     let dragLabel: { x: number; y: number; text: string } | undefined;
     /** Where the pointer rests over the timeline: a faint line and its time in the ruler. */
     let hoverX: number | undefined;
+    /** A part dragged from the palette is over the song: where it would start. */
+    let partDropMs: number | undefined;
 
     const d = () => data.current;
     const durationMs = () => d().show.frameCount * d().show.stepTimeMs;
@@ -250,9 +275,10 @@ export function Composer(props: Props) {
     const msOf = (x: number) => view.startMs + ((x - LABEL_W) / view.pxPerSec) * 1000;
 
     function layoutRows() {
-      if (rowsFor === d().profile) return;
+      if (rowsFor === d().profile && rowsSimple === !!d().simple) return;
       rowsFor = d().profile;
-      rows = buildRows(rowsFor);
+      rowsSimple = !!d().simple;
+      rows = buildRows(rowsFor, rowsSimple);
       rowTops = [];
       let y = 0;
       for (const r of rows) {
@@ -343,22 +369,66 @@ export function Composer(props: Props) {
           sctx.fillRect(LABEL_W, y, width - LABEL_W, h);
         }
 
-        if (row.type === 'light' || row.type === 'rgb') {
+        if (row.type === 'moves') {
+          // Every closure's commands, overlaid: when something moves, and how.
+          const fa = frameOf(t0);
+          const fb = Math.min(sim.frameCount, frameOf(t1) + 1);
+          for (const id of row.ids) {
+            const def = CHANNELS_BY_ID.get(id)!;
+            if (def.index >= show.channelCount) continue;
+            const byteAt = (f: number) => show.data[f * show.channelCount + def.index]!;
+            let runStart = fa;
+            let runCmd = decodeClosure(byteAt(fa));
+            const flush = (end: number) => {
+              const color = CLOSURE_COLORS[runCmd];
+              if (!color) return;
+              const xa = xOf(runStart * sim.stepTimeMs);
+              const xb = Math.max(xa + 3, xOf(end * sim.stepTimeMs));
+              sctx.fillStyle = color;
+              sctx.globalAlpha = 0.4;
+              roundRect(sctx, xa, y + 8, xb - xa, h - 16, 4);
+              sctx.fill();
+              sctx.globalAlpha = 1;
+            };
+            for (let f = fa + 1; f < fb; f++) {
+              const cmd = decodeClosure(byteAt(f));
+              if (cmd !== runCmd) {
+                flush(f);
+                runStart = f;
+                runCmd = cmd;
+              }
+            }
+            flush(fb);
+          }
+        } else if (row.type === 'light' || row.type === 'rgb') {
           const tracks = row.ids.map((id) => sim.levels.get(id));
           for (let x = LABEL_W; x < width; x++) {
             const a = frameOf(msOf(x));
             const b = Math.max(a + 1, frameOf(msOf(x) + msPerPx));
             let peak = 0;
             const rgb = [0, 0, 0];
+            let lit = 0;
             tracks.forEach((track, ti) => {
               if (!track) return;
+              let top = 0;
               for (let f = a; f < b && f < sim.frameCount; f++) {
                 const l = track[f]!;
                 if (ti < 3 && l > rgb[ti]!) rgb[ti] = l;
-                if (l > peak) peak = l;
+                if (l > top) top = l;
               }
+              if (top > peak) peak = top;
+              if (top > 0.01) lit++;
             });
             if (peak <= 0.01) continue;
+            if (row.type === 'light' && row.summary) {
+              // Summary rows: taller the more lights are on.
+              const share = Math.min(1, 0.12 + lit / Math.max(4, tracks.length * 0.6));
+              const barH = Math.max(3, share * (h - 10));
+              sctx.fillStyle = row.color;
+              sctx.globalAlpha = 0.35 + 0.55 * peak;
+              sctx.fillRect(x, y + h - 5 - barH, 1, barH);
+              continue;
+            }
             const barH = Math.max(2, peak * (h - 6));
             sctx.fillStyle =
               row.type === 'rgb'
@@ -470,8 +540,9 @@ export function Composer(props: Props) {
         const note = 'note' in row ? row.note : undefined;
         const editable = 'editable' in row && row.editable;
         const h = rowHeight(row);
-        const pic = d().previews?.get(rowIds(row));
-        const textX = 18 + THUMB_W + 6;
+        const summary = row.type === 'moves' || (row.type === 'light' && !!row.summary);
+        const pic = summary ? undefined : d().previews?.get(rowIds(row));
+        const textX = summary ? 14 : 18 + THUMB_W + 6;
         if (pic) {
           const th = h - 4;
           const tw = Math.min(THUMB_W, (th * pic.image.width) / pic.image.height);
@@ -484,9 +555,9 @@ export function Composer(props: Props) {
           sctx.restore();
         }
         sctx.font = '12px Inter Variable, system-ui, sans-serif';
-        sctx.fillStyle = note ? C.labelDim : editable ? C.label : C.labelDim;
+        sctx.fillStyle = note ? C.labelDim : editable || summary ? C.label : C.labelDim;
         sctx.fillText(fitText(sctx, row.label + (note ? ' *' : ''), LABEL_W - textX - 22), textX, y + h / 2 + 4);
-        if (!editable) {
+        if (!editable && !summary) {
           // Small lock: shown, not editable yet (light bars, RGB).
           sctx.fillStyle = '#4a515b';
           const ly = y + h / 2 - 1;
@@ -541,33 +612,50 @@ export function Composer(props: Props) {
           sctx.fillRect(x, top, 1, Math.max(1, bottom - top));
         }
       }
-      // Sections: a line where each starts and its name over the waveform.
-      if (a) {
-        sctx.font = '650 9.5px Inter Variable, system-ui, sans-serif';
-        for (const sec of a.sections) {
-          if (sec.endMs < t0 || sec.startMs > t1) continue;
-          const x = Math.max(LABEL_W, xOf(sec.startMs));
-          const color = SECTION_COLORS[sec.kind];
-          sctx.fillStyle = color;
-          if (xOf(sec.startMs) >= LABEL_W) sctx.fillRect(Math.round(x), RULER_H, 1, WAVE_H);
-          const label = sec.kind.toUpperCase();
-          const w = sctx.measureText(label).width + 10;
-          if (xOf(sec.endMs) - x > w + 6) {
-            sctx.globalAlpha = 0.85;
-            sctx.fillStyle = '#0d1014';
-            roundRect(sctx, x + 4, RULER_H + 4, w, 14, 4);
-            sctx.fill();
-            sctx.globalAlpha = 1;
-            sctx.fillStyle = color;
-            sctx.fillText(label, x + 9, RULER_H + 14.5);
-          }
+      // The arrangement: each part as a block under the waveform, with a line up through the music where it starts.
+      sctx.fillStyle = '#0b0d10';
+      sctx.fillRect(LABEL_W, PARTS_Y, width - LABEL_W, PARTS_H);
+      const parts = d().parts ?? [];
+      sctx.font = '650 10px Inter Variable, system-ui, sans-serif';
+      parts.forEach((part, i) => {
+        if (part.endMs < t0 || part.startMs > t1) return;
+        const xa = Math.max(LABEL_W, xOf(part.startMs));
+        const xb = Math.min(width, xOf(part.endMs));
+        const { color, label } = PARTS[part.kind];
+        const open = cardId.current === part.id;
+        sctx.fillStyle = color;
+        if (i > 0 && xOf(part.startMs) >= LABEL_W) {
+          sctx.globalAlpha = 0.55;
+          sctx.fillRect(Math.round(xa), RULER_H, 1, WAVE_H);
         }
+        sctx.globalAlpha = part.kind === 'dark' ? 0.5 : open ? 0.5 : 0.3;
+        roundRect(sctx, xa + 1, PARTS_Y + 3, xb - xa - 2, PARTS_H - 6, 5);
+        sctx.fill();
+        sctx.globalAlpha = 1;
+        if (open) {
+          sctx.strokeStyle = '#fff';
+          sctx.lineWidth = 1.5;
+          sctx.stroke();
+        }
+        sctx.fillRect(xa + 1, PARTS_Y + 3, 3, PARTS_H - 6);
+        const marks = `${part.edited ? ' ✎' : ''}${part.unlinked ? ' ·' : ''}`;
+        const text = fitText(sctx, label.toUpperCase() + marks, xb - xa - 16);
+        if (xb - xa > 34) {
+          sctx.fillStyle = part.kind === 'dark' ? '#aab1bb' : '#fff';
+          sctx.fillText(text, xa + 10, PARTS_Y + PARTS_H / 2 + 3.5);
+        }
+      });
+      if (!parts.length) {
+        sctx.fillStyle = C.labelDim;
+        sctx.font = '11px Inter Variable, system-ui, sans-serif';
+        sctx.fillText(peaks ? (a ? '' : 'Listening to the song to find its parts…') : 'Add a song to arrange the show in parts', LABEL_W + 10, PARTS_Y + PARTS_H / 2 + 4);
       }
       sctx.fillStyle = '#0b0d10';
       sctx.fillRect(0, 0, LABEL_W, HEADER_H);
       sctx.fillStyle = C.labelDim;
       sctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
       sctx.fillText(peaks ? 'MUSIC' : 'MUSIC (NONE)', 14, RULER_H + WAVE_H / 2 + 4);
+      sctx.fillText('PARTS', 14, PARTS_Y + PARTS_H / 2 + 4);
       if (a?.bpm) {
         sctx.font = '10px Inter Variable, system-ui, sans-serif';
         sctx.fillText(`${Math.round(a.bpm)} BPM`, 14, RULER_H + WAVE_H / 2 + 18);
@@ -599,30 +687,21 @@ export function Composer(props: Props) {
       for (const ms of [startMs, endMs]) {
         const hx = xOf(ms);
         if (hx < LABEL_W - 4 || hx > width + 4) continue;
-        ctx.fillRect(hx - 1.5, 0, 3, HEADER_H);
+        ctx.fillRect(hx - 1.5, 0, 3, PARTS_Y);
         roundRect(ctx, hx - 5, 4, 10, 15, 3);
         ctx.fill();
       }
 
-      // Drops: a line through the music with a handle at its foot.
-      ctx.font = '700 9px Inter Variable, system-ui, sans-serif';
-      for (const t of d().drops ?? []) {
-        const dx = xOf(t);
-        if (dx < LABEL_W || dx > width) continue;
-        const foot = HEADER_H - 1;
-        ctx.fillStyle = C.drop;
-        ctx.fillRect(Math.round(dx) - 1, RULER_H, 2, WAVE_H);
-        ctx.beginPath();
-        ctx.moveTo(dx, foot - 14);
-        ctx.lineTo(dx + 7, foot - 7);
-        ctx.lineTo(dx, foot);
-        ctx.lineTo(dx - 7, foot - 7);
-        ctx.fill();
-        const w = ctx.measureText('DROP').width + 10;
-        roundRect(ctx, dx + 9, foot - 14, w, 13, 4);
-        ctx.fill();
+      // A part being dragged in from the palette: where it would start, and what it would take over.
+      if (partDropMs !== undefined) {
+        const under = (d().parts ?? []).find((p) => partDropMs! >= p.startMs && partDropMs! < p.endMs);
+        const px = xOf(partDropMs);
+        if (under) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.fillRect(px, RULER_H, Math.min(width, xOf(under.endMs)) - px, HEADER_H - RULER_H);
+        }
         ctx.fillStyle = '#fff';
-        ctx.fillText('DROP', dx + 14, foot - 4.5);
+        ctx.fillRect(Math.round(px) - 1, RULER_H, 2, HEADER_H - RULER_H);
       }
 
       if (hoverX !== undefined && !drag && hoverX >= LABEL_W) {
@@ -756,7 +835,8 @@ export function Composer(props: Props) {
     type Hit =
       | { zone: 'none' }
       | { zone: 'rangeStart' | 'rangeEnd' | 'rangeMove' | 'seek' }
-      | { zone: 'drop'; index: number }
+      | { zone: 'part'; index: number }
+      | { zone: 'partEdge'; index: number }
       | { zone: 'effect'; effect: Effect; edge: 'start' | 'end' | 'body'; row: number }
       | { zone: 'empty'; row: number; channel: string };
 
@@ -786,12 +866,19 @@ export function Composer(props: Props) {
       if (x < LABEL_W) return { zone: 'none' };
       if (y < HEADER_H) {
         const { startMs, endMs } = d().range;
+        if (y >= PARTS_Y) {
+          const parts = d().parts ?? [];
+          if (!parts.length) return { zone: 'none' };
+          if (d().onPartsChange) {
+            const edge = parts.findIndex((p, i) => i > 0 && Math.abs(x - xOf(p.startMs)) <= 5);
+            if (edge > 0) return { zone: 'partEdge', index: edge };
+          }
+          const t = msOf(x);
+          const index = parts.findIndex((p) => t >= p.startMs && t < p.endMs);
+          return index >= 0 ? { zone: 'part', index } : { zone: 'none' };
+        }
         if (Math.abs(x - xOf(startMs)) <= 7) return { zone: 'rangeStart' };
         if (Math.abs(x - xOf(endMs)) <= 7) return { zone: 'rangeEnd' };
-        if (y >= RULER_H && d().onDropsChange) {
-          const index = (d().drops ?? []).findIndex((t) => Math.abs(x - xOf(t)) <= 7);
-          if (index >= 0) return { zone: 'drop', index };
-        }
         if (y < RULER_H && x > xOf(startMs) && x < xOf(endMs)) return { zone: 'rangeMove' };
         return { zone: 'seek' };
       }
@@ -839,6 +926,17 @@ export function Composer(props: Props) {
       return clamp(Math.round(ms / step) * step);
     }
 
+    /** Parts start on bar lines (Alt: anywhere). */
+    function snapBar(ms: number, alt: boolean) {
+      const bars = d().analysis?.downbeats;
+      if (alt || !bars?.length) return snapMs(ms, true);
+      return bars.reduce((best, b) => (Math.abs(b - ms) < Math.abs(best - ms) ? b : best), bars[0]!);
+    }
+    const minPartMs = () => {
+      const bpm = d().analysis?.bpm ?? 0;
+      return bpm > 0 ? Math.max(1000, 240000 / bpm) : 2000;
+    };
+
     const MIN_RANGE_MS = 1000;
 
     const pointer = (e: PointerEvent | MouseEvent) => {
@@ -855,8 +953,10 @@ export function Composer(props: Props) {
       cv.setPointerCapture(e.pointerId);
       if (h.zone === 'rangeStart' || h.zone === 'rangeEnd' || h.zone === 'rangeMove') {
         drag = { kind: 'range', which: h.zone === 'rangeStart' ? 'start' : h.zone === 'rangeEnd' ? 'end' : 'move', grabMs: t, ...d().range };
-      } else if (h.zone === 'drop') {
-        drag = { kind: 'drop', index: h.index, moved: false, x0: x };
+      } else if (h.zone === 'partEdge') {
+        drag = { kind: 'partEdge', index: h.index, moved: false, x0: x, before: d().parts ?? [] };
+      } else if (h.zone === 'part') {
+        drag = { kind: 'part', index: h.index, x0: x };
       } else if (h.zone === 'seek') {
         drag = { kind: 'seek' };
         d().playback.seek(t);
@@ -892,22 +992,26 @@ export function Composer(props: Props) {
         // Over a channel name: show what it drives.
         const r = x < LABEL_W && y > HEADER_H ? rowAt(y) : -1;
         const row = rows[r];
-        if (row && row.type !== 'group') {
+        if (row && row.type !== 'group' && !d().simple) {
           const top = HEADER_H + rowTops[r]! - view.scrollY;
           setHover((cur) => (cur?.row === row ? cur : { row, top, bottom: top + rowHeight(row) }));
         } else setHover(undefined);
         const h = hit(x, y);
         cv.style.cursor =
-          h.zone === 'rangeStart' || h.zone === 'rangeEnd' || h.zone === 'drop' || (h.zone === 'effect' && h.edge !== 'body')
+          h.zone === 'rangeStart' || h.zone === 'rangeEnd' || h.zone === 'partEdge' || (h.zone === 'effect' && h.edge !== 'body')
             ? 'ew-resize'
+            : h.zone === 'part'
+              ? 'pointer'
             : h.zone === 'rangeMove' || (h.zone === 'effect' && h.edge === 'body')
               ? 'grab'
               : h.zone === 'empty'
                 ? 'crosshair'
                 : 'default';
         cv.dataset.tip =
-          h.zone === 'drop'
-            ? 'Drop: drag to move it, right-click to remove it'
+          h.zone === 'partEdge'
+            ? 'Drag to move where this part starts'
+            : h.zone === 'part'
+              ? `${PARTS[d().parts![h.index]!.kind].label}: click to change it or try another take`
             : h.zone === 'rangeStart' || h.zone === 'rangeEnd'
               ? 'Drag to trim what gets exported'
               : h.zone === 'effect'
@@ -922,14 +1026,13 @@ export function Composer(props: Props) {
       }
       const t = Math.max(0, Math.min(durationMs(), msOf(x)));
       if (drag.kind === 'seek') d().playback.seek(t);
-      else if (drag.kind === 'drop') {
+      else if (drag.kind === 'part') return;
+      else if (drag.kind === 'partEdge') {
         if (Math.abs(x - drag.x0) > 3) drag.moved = true;
         if (!drag.moved) return;
-        const at = Math.max(0, Math.min(durationMs(), snapMs(t, e.altKey)));
-        const next = [...(d().drops ?? [])];
-        next[drag.index] = at;
-        dragLabel = { x, y: RULER_H + WAVE_H, text: `Drop at ${formatTime(at)}` };
-        d().onDropsChange?.(next);
+        const next = moveBoundary(drag.before, drag.index, snapBar(t, e.altKey), Math.min(minPartMs(), 1000));
+        dragLabel = { x, y: PARTS_Y, text: `${PARTS[next[drag.index]!.kind].label} from ${formatTime(next[drag.index]!.startMs)}` };
+        d().onPartsChange?.(next, false);
         drawFrame();
       } else if (drag.kind === 'range') {
         const r = d().range;
@@ -1012,6 +1115,7 @@ export function Composer(props: Props) {
         d().editor.select(drag.duplicate ? [] : drag.originals.map((o) => o.id));
       }
       if (drag.kind === 'marquee') d().editor.select(drag.base);
+      if (drag.kind === 'partEdge' && drag.moved) d().onPartsChange?.([...drag.before], false);
       drag = undefined;
       createPreview = undefined;
       dragLabel = undefined;
@@ -1026,11 +1130,14 @@ export function Composer(props: Props) {
       dragLabel = undefined;
       if (!current) return;
       const editor = d().editor;
-      if (current.kind === 'drop') {
-        const drops = d().drops ?? [];
-        // A click on a marker jumps there; a drag has already moved it.
-        if (!current.moved) d().playback.seek(drops[current.index] ?? 0);
-        else d().onDropsChange?.([...new Set(drops)].sort((p, q) => p - q));
+      if (current.kind === 'partEdge' || current.kind === 'part') {
+        const parts = d().parts ?? [];
+        if (current.kind === 'partEdge' && current.moved) d().onPartsChange?.([...parts], true);
+        else {
+          // A click on a part opens its card.
+          const part = parts[current.kind === 'partEdge' && pointer(e).x < xOf(parts[current.index]!.startMs) ? current.index - 1 : current.index];
+          if (part) setCard((c) => (c?.id === part.id ? undefined : { id: part.id, x: Math.max(LABEL_W, xOf(part.startMs)) }));
+        }
       } else if (current.kind === 'create') {
         const { x } = pointer(e);
         if (!current.moved) {
@@ -1065,11 +1172,6 @@ export function Composer(props: Props) {
     function onDouble(e: MouseEvent) {
       const { x, y } = pointer(e);
       const h = hit(x, y);
-      // Double-click on the music: a drop there.
-      if (h.zone === 'seek' && y >= RULER_H && y < HEADER_H && d().onDropsChange) {
-        d().onDropsChange!([...(d().drops ?? []), snapMs(msOf(x), e.altKey)].sort((p, q) => p - q));
-        return;
-      }
       if (h.zone !== 'empty') return;
       // Double-click: a one-second effect where you clicked.
       const editor = d().editor;
@@ -1091,15 +1193,14 @@ export function Composer(props: Props) {
     function onContext(e: MouseEvent) {
       const { x, y } = pointer(e);
       const h = hit(x, y);
-      if (d().onDropsChange && x >= LABEL_W && y >= RULER_H && y < HEADER_H && (h.zone === 'drop' || h.zone === 'seek')) {
+      if (h.zone === 'part') {
         e.preventDefault();
-        setMenu(undefined);
-        setDropMenu({ x: Math.min(x, width - 220), y, timeMs: snapMs(msOf(x), e.altKey), ...(h.zone === 'drop' ? { index: h.index } : {}) });
+        const part = d().parts![h.index]!;
+        setCard({ id: part.id, x: Math.max(LABEL_W, xOf(part.startMs)) });
         return;
       }
       if (h.zone !== 'effect' && h.zone !== 'empty') return;
       e.preventDefault();
-      setDropMenu(undefined);
       const editor = d().editor;
       if (h.zone === 'effect' && !editor.selection.has(h.effect.id)) editor.select([h.effect.id]);
       const channel = h.zone === 'effect' ? h.effect.channel : h.channel;
@@ -1107,6 +1208,37 @@ export function Composer(props: Props) {
       setMenu({ x: Math.min(x, width - 220), y: Math.min(y, height - 300), channel, timeMs: snapMs(msOf(x), e.altKey), onEffect: h.zone === 'effect' });
     }
     cv.addEventListener('contextmenu', onContext);
+    // Parts dragged in from the palette.
+    const isPartDrag = (e: DragEvent) => !!e.dataTransfer?.types.includes(PART_DRAG_TYPE) && !!d().onPlacePart && (d().parts?.length ?? 0) > 0;
+    function onDragOver(e: DragEvent) {
+      if (!isPartDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+      const { x } = pointer(e);
+      const at = x >= LABEL_W ? snapBar(Math.max(0, Math.min(durationMs() - 1, msOf(x))), e.altKey) : undefined;
+      if (at !== partDropMs) {
+        partDropMs = at;
+        drawFrame();
+      }
+    }
+    function onDragLeave() {
+      if (partDropMs === undefined) return;
+      partDropMs = undefined;
+      drawFrame();
+    }
+    function onDrop(e: DragEvent) {
+      if (!isPartDrag(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const kind = e.dataTransfer!.getData(PART_DRAG_TYPE) as PartKind;
+      const at = partDropMs;
+      partDropMs = undefined;
+      drawFrame();
+      if (at !== undefined && kind in PARTS) d().onPlacePart!(kind, at);
+    }
+    cv.addEventListener('dragover', onDragOver);
+    cv.addEventListener('dragleave', onDragLeave);
+    cv.addEventListener('drop', onDrop);
     const onLeave = () => {
       setHover(undefined);
       hoverX = undefined;
@@ -1137,6 +1269,9 @@ export function Composer(props: Props) {
       cancelAnimationFrame(pendingRedraw);
       cv.removeEventListener('pointerleave', onLeave);
       cv.removeEventListener('contextmenu', onContext);
+      cv.removeEventListener('dragover', onDragOver);
+      cv.removeEventListener('dragleave', onDragLeave);
+      cv.removeEventListener('drop', onDrop);
       window.removeEventListener('keydown', onKey, true);
       observer.disconnect();
       unsubscribe();
@@ -1150,8 +1285,8 @@ export function Composer(props: Props) {
 
   // Redraw when the data changes; re-fit when a different show opens.
   const { show, sim, profile, peaks, editor, range, docKey } = props;
-  useEffect(() => redraw.current?.full(), [show, sim, profile, peaks, editor.selection, editor.snap, props.analysis]);
-  useEffect(() => redraw.current?.frame(), [range, props.drops]);
+  useEffect(() => redraw.current?.full(), [show, sim, profile, peaks, editor.selection, editor.snap, props.analysis, props.parts, props.simple, card?.id]);
+  useEffect(() => redraw.current?.frame(), [range]);
   useEffect(() => redraw.current?.fit(), [docKey]);
   useEffect(() => {
     redraw.current?.watchPreviews?.();
@@ -1162,11 +1297,8 @@ export function Composer(props: Props) {
   useEffect(() => props.previews?.subscribe(() => setPictures((n) => n + 1)), [props.previews]);
 
   useEffect(() => {
-    if (!menu && !dropMenu) return;
-    const close = () => {
-      setMenu(undefined);
-      setDropMenu(undefined);
-    };
+    if (!menu) return;
+    const close = () => setMenu(undefined);
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
@@ -1176,7 +1308,7 @@ export function Composer(props: Props) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('blur', close);
     };
-  }, [menu, dropMenu]);
+  }, [menu]);
   const menuKinds: readonly EffectKind[] = menu ? (effectFamily(menu.channel) === 'closure' ? CLOSURE_KINDS : LIGHT_KINDS) : [];
   const selected = () => editor.project?.effects.filter((fx) => editor.selection.has(fx.id)) ?? [];
   const act = (fn: () => void) => () => {
@@ -1185,35 +1317,25 @@ export function Composer(props: Props) {
   };
 
   const picture = hover && props.previews?.get(rowIds(hover.row));
+  const openPart = card && props.parts?.find((p) => p.id === card.id);
   return (
     <div ref={host} className="composer-canvas">
       <canvas ref={canvas} data-tip-at="pointer" />
-      {dropMenu && (
-        <div className="context-menu" style={{ left: dropMenu.x, top: dropMenu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="context-menu-title">Drop at {formatTime(dropMenu.index === undefined ? dropMenu.timeMs : (props.drops?.[dropMenu.index] ?? 0))}</div>
-          {dropMenu.index === undefined ? (
-            <button
-              role="menuitem"
-              onClick={() => {
-                props.onDropsChange?.([...(props.drops ?? []), dropMenu.timeMs].sort((p, q) => p - q));
-                setDropMenu(undefined);
-              }}
-            >
-              Put a drop here
-            </button>
-          ) : (
-            <button
-              role="menuitem"
-              className="danger"
-              onClick={() => {
-                props.onDropsChange?.((props.drops ?? []).filter((_, i) => i !== dropMenu.index));
-                setDropMenu(undefined);
-              }}
-            >
-              Remove this drop
-            </button>
-          )}
-        </div>
+      {openPart && (
+        <PartCard
+          part={openPart}
+          hasSiblings={(props.parts ?? []).some((p) => p.kind === openPart.kind && p.id !== openPart.id)}
+          hasDoors={profile.channels.some((c) => c.kind === 'closure')}
+          canRemove={(props.parts?.length ?? 0) > 1}
+          style={{ left: Math.max(8, Math.min(card!.x, (host.current?.clientWidth ?? 800) - 348)), top: HEADER_H + 6 }}
+          onChange={(patch) => props.onPartChange?.(openPart.id, patch)}
+          onRefresh={() => props.onPartRefresh?.(openPart.id)}
+          onRemove={() => {
+            props.onPartRemove?.(openPart.id);
+            setCard(undefined);
+          }}
+          onClose={() => setCard(undefined)}
+        />
       )}
       {menu && (
         <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>

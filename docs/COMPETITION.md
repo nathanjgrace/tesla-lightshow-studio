@@ -31,6 +31,8 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song, press one button, and the show plays; export comes with the USB steps. No account, no install, no paywall in the way.
 9. **Your shows stay with you.** Every show is saved in the browser as you work (music included) and listed on the start screen: rename, duplicate, delete, reopen. Nothing is uploaded.
 
+10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and nine more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Rivals offer one "generate" button and a full manual editor, with nothing in between.
+
 ## Must match (or beat)
 
 | Feature | Status |
@@ -39,7 +41,7 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 | Mirror left↔right | ✅ (M) |
 | Waveform timeline, live preview | ✅ |
 | Validated exports | ✅ (plus closure checks nobody else has) |
-| **One-click auto-generate from beats/drops** | ✅ beats, hits, **melody** and sections drive lights and a closure planner; one light family per sound (shown in the panel), dark between hits, notes held for their length, repeated choruses look the same; three styles, intensity, variations; **the drops can be placed or moved on the timeline and the show regenerated around them** (rivals detect the drop but don't let you correct it); measured against Tesla's own choreography |
+| **One-click auto-generate from beats/drops** | ✅ beats, hits, **melody** and sections drive lights and a closure planner; one light family per sound (shown in the panel), dark between hits, notes held for their length, repeated choruses look the same; three styles, intensity, variations; **the song is arranged in parts that can be dragged, resized and regenerated one at a time, with hand edits kept** (rivals detect the drop but don't let you correct it); measured against Tesla's own choreography |
 | Show library / sharing | Tesla examples ✅; community sharing later (M7) |
 | Flash-rate safety limit | To add to the validator |
 | Beat grid snapping | ✅ beat and bar lines, section labels, snapping to beat subdivisions |

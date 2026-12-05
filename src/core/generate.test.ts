@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Analysis, Onset, SectionKind } from './analysis';
+import { PART_KINDS, refreshPart, updatePart, type Part } from './arrange';
 import { CHANNELS_BY_ID } from './channels';
 import { findDrops, generateShow, musicMap, planSections, type GenerateOptions } from './generate';
 import { blankProject, compileProject, effectFamily } from './project';
@@ -261,6 +262,138 @@ describe('generateShow', () => {
         .map((e) => `${e.channel} ${e.kind} ${e.startMs - from} ${e.endMs - from}`)
         .sort();
     expect(within(48000, 63000)).toEqual(within(16000, 31000));
+  });
+
+  describe('from an arrangement', () => {
+    /** Every kind of part, 8 seconds each, then a drop and a finale. */
+    const everything = (): Part[] => {
+      const kinds = [...PART_KINDS.filter((k) => k !== 'drop' && k !== 'finale' && k !== 'outro'), 'drop', 'finale', 'outro'] as const;
+      const each = 80000 / kinds.length;
+      return kinds.map((kind, i) => ({ id: kind, kind, startMs: Math.round((i * each) / 20) * 20, endMs: Math.round(((i + 1) * each) / 20) * 20, variation: 1 }));
+    };
+    const plan = (...list: [Part['kind'], number, number, Partial<Part>?][]): Part[] => list.map(([kind, startMs, endMs, more], i) => ({ id: `p${i}`, kind, startMs, endMs, variation: 1, ...more }));
+
+    it('choreographs every kind of part on every car inside Tesla\'s rules', () => {
+      for (const vehicle of VEHICLES) {
+        for (const variation of [1, 2, 3]) {
+          const parts = everything().map((p) => ({ ...p, variation }));
+          const effects = generateShow(song(), vehicle, FRAMES, opts({ style: 'party', intensity: 1, parts }));
+          const ids = new Set(vehicle.channels.map((c) => c.id));
+          expect(effects.filter((e) => !ids.has(e.channel))).toEqual([]);
+          const bad = validate(compile(effects)).filter(
+            (i) => i.severity === 'error' || ['model-x-pinch', 'dance-before-open', 'closure-limit', 'dance-thermal', 'charge-port-auto-close'].includes(i.code),
+          );
+          expect(bad.map((i) => `${vehicle.id} ${i.code}: ${i.message}`)).toEqual([]);
+        }
+      }
+    });
+
+    it('flashes no channel more than four times a second in any kind of part', () => {
+      for (const variation of [1, 2, 3, 4]) {
+        const parts = everything().map((p) => ({ ...p, variation, intensity: 'high' as const }));
+        const show = compile(generateShow(song(), VEHICLES_BY_ID.get('modelX-2021')!, FRAMES, opts({ style: 'party', intensity: 1, parts })));
+        for (const def of CHANNELS_BY_ID.values()) {
+          if (effectFamily(def.id) !== 'light' || /Bar\d/.test(def.id)) continue;
+          const onFrames: number[] = [];
+          for (let f = 1; f < show.frameCount; f++) {
+            const on = (x: number) => show.data[x * show.channelCount + def.index]! >= 128;
+            if (on(f) && !on(f - 1)) onFrames.push(f);
+          }
+          for (let i = 0; i + 4 < onFrames.length; i++) expect(onFrames[i + 4]! - onFrames[i]!, `${def.id} v${variation}`).toBeGreaterThanOrEqual(50);
+        }
+      }
+    });
+
+    it('gives every kind of part some lights, except dark', () => {
+      const effects = generateShow(song(), VEHICLES_BY_ID.get('modelS-2021')!, FRAMES, opts({ closures: false, parts: everything() }));
+      for (const p of everything()) {
+        const inside = effects.filter((e) => e.startMs >= p.startMs && e.endMs <= p.endMs && !/Accent|Display/.test(e.channel));
+        if (p.kind === 'dark') expect(inside, p.kind).toEqual([]);
+        else expect(inside.length, p.kind).toBeGreaterThan(0);
+      }
+    });
+
+    it('is dark in a dark part, and lands the drop on every light', () => {
+      const parts = plan(['verse', 0, 30000], ['dark', 30000, 40000], ['drop', 40000, 64000], ['outro', 64000, 80000]);
+      const { counts, frame } = litPerFrame('modelS-2021', { parts });
+      expect(Math.max(...counts.slice(frame(30600), frame(40000) - 2))).toBe(0);
+      expect(counts[frame(40000) + 2]).toBe(Math.max(...counts));
+    });
+
+    it('builds a chorus busier than its verse, and a pre-chorus lighter', () => {
+      const parts = plan(['verse', 24000, 40000], ['prechorus', 40000, 48000], ['chorus', 48000, 64000]);
+      const { counts, frame } = litPerFrame('modelS-2021', { parts: [{ ...parts[0]!, startMs: 0 }, parts[1]!, { ...parts[2]!, endMs: 80000 }] });
+      const mean = (a: number, b: number) => counts.slice(frame(a), frame(b)).reduce((x, y) => x + y, 0) / (frame(b) - frame(a));
+      expect(mean(50000, 64000)).toBeGreaterThan(mean(26000, 40000));
+      expect(mean(41000, 48000)).toBeLessThan(mean(26000, 40000));
+    });
+
+    it('runs a bridge around the car one light at a time', () => {
+      const { on, frame } = litPerFrame('modelS-2021', { parts: plan(['bridge', 0, 80000]), intensity: 0.4 });
+      const ring = ['leftInnerMainBeam', 'rightInnerMainBeam', 'rightFrontTurn', 'rightSideRepeater', 'rightRearTurn', 'brakeLights', 'leftTail', 'leftSideRepeater', 'leftFrontTurn'];
+      const seen: string[] = [];
+      for (let t = 8000; t < 8000 + 250 * 9; t += 250) seen.push(ring.find((id) => on(frame(t + 60), id))!);
+      // Nine steps visit all nine places, each next to the last.
+      expect(new Set(seen).size).toBe(9);
+      const step = (ring.indexOf(seen[1]!) - ring.indexOf(seen[0]!) + 9) % 9;
+      expect([1, 8]).toContain(step);
+    });
+
+    it('ends a finale and an outro with a fade to dark', () => {
+      for (const kind of ['finale', 'outro'] as const) {
+        const effects = generateShow(song(), VEHICLES_BY_ID.get('modelS-2021')!, FRAMES, opts({ closures: false, parts: plan(['chorus', 0, 60000], [kind, 60000, 80000]) }));
+        const last = effects.filter((e) => e.endMs === 80000 && !/Accent|Display/.test(e.channel));
+        expect(last.length, kind).toBeGreaterThan(0);
+        expect(last.every((e) => e.kind === 'off2000'), kind).toBe(true);
+        // Nothing else still flashing in the last two seconds.
+        expect(effects.filter((e) => e.startMs > 78000 && !/Accent|Display/.test(e.channel)).length, kind).toBe(0);
+      }
+    });
+
+    it('changes only the refreshed part, and all linked parts of its kind', () => {
+      const parts = plan(['intro', 0, 16000], ['verse', 16000, 32000], ['chorus', 32000, 48000], ['verse', 48000, 64000], ['chorus', 64000, 80000]);
+      const car = VEHICLES_BY_ID.get('modelX-2021')!;
+      const key = (e: { channel: string; startMs: number; endMs: number; kind: string }) => `${e.channel} ${e.startMs} ${e.endMs} ${e.kind}`;
+      const gen = (p: Part[]) => generateShow(song(), car, FRAMES, opts({ closures: false, parts: p }));
+      const base = gen(parts);
+      expect(gen(parts).map(key)).toEqual(base.map(key));
+      const diff = (other: ReturnType<typeof gen>) => {
+        const a = new Set(base.map(key));
+        const b = new Set(other.map(key));
+        return [...base.filter((e) => !b.has(key(e))), ...other.filter((e) => !a.has(key(e)))];
+      };
+      // Some variation of the chorus looks different, and only inside the choruses.
+      let changed: ReturnType<typeof diff> = [];
+      let next = parts;
+      for (let i = 0; i < 6 && !changed.length; i++) changed = diff(gen((next = refreshPart(next, 'p2'))));
+      expect(changed.length).toBeGreaterThan(0);
+      const inChorus = (e: { startMs: number }) => (e.startMs >= 31500 && e.startMs < 48600) || e.startMs >= 63500;
+      expect(changed.filter((e) => !inChorus(e))).toEqual([]);
+      expect(changed.some((e) => e.startMs >= 63500)).toBe(true);
+      // Unlinked, the last chorus changes alone.
+      let alone = updatePart(parts, 'p4', { unlinked: true });
+      changed = [];
+      for (let i = 0; i < 6 && !changed.length; i++) changed = diff(gen((alone = refreshPart(alone, 'p4'))));
+      expect(changed.length).toBeGreaterThan(0);
+      expect(changed.filter((e) => e.startMs < 63500)).toEqual([]);
+    });
+
+    it('is busier at high intensity than at low in the same part', () => {
+      const count = (intensity: Part['intensity']) =>
+        generateShow(song(), VEHICLES_BY_ID.get('modelS-2021')!, FRAMES, opts({ closures: false, parts: plan(['chorus', 0, 80000, intensity ? { intensity } : {}]) })).length;
+      expect(count('high')).toBeGreaterThanOrEqual(count(undefined));
+      expect(count(undefined)).toBeGreaterThan(count('low'));
+    });
+
+    it('keeps doors still in parts that say so', () => {
+      const car = VEHICLES_BY_ID.get('modelX-2021')!;
+      const closures = (parts: Part[]) => generateShow(song(), car, FRAMES, opts({ parts })).filter((e) => effectFamily(e.channel) === 'closure');
+      const base = plan(['verse', 0, 16000], ['build', 16000, 24000], ['drop', 24000, 56000], ['outro', 56000, 80000]);
+      expect(closures(base).length).toBeGreaterThan(0);
+      expect(closures(base.map((p) => ({ ...p, doors: false })))).toEqual([]);
+      // No peak that allows doors: nothing big moves.
+      expect(closures(plan(['verse', 0, 40000], ['minimal', 40000, 80000]))).toEqual([]);
+    });
   });
 
   it('says which lights follow which sounds', () => {

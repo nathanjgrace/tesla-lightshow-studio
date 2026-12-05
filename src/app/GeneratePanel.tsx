@@ -1,7 +1,7 @@
 // One-click shows: the Auto-generate button in the composer toolbar and its
 // panel (style, intensity, closures, variations).
 
-import { LoaderCircle, Plus, RefreshCw, Shuffle, Sparkles, X } from 'lucide-react';
+import { LoaderCircle, Shuffle, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Analysis, SectionKind } from '../core/analysis';
 import { CHANNELS_BY_ID } from '../core/channels';
@@ -59,18 +59,11 @@ interface Props {
   onGenerate: (options: GenerateOptions) => void;
   /** Opened from outside (the empty-show prompt). */
   openSignal?: number;
-  /** Where the drops land, and whether the user has placed them (rather than the song analysis). */
-  drops: readonly number[];
-  dropsPlaced: boolean;
-  /** Undefined goes back to the drops found in the song. */
-  onDropsChange: (drops: number[] | undefined) => void;
-  playheadMs: () => number;
-  onSeek: (timeMs: number) => void;
-  /** The drops the current show was last generated with (joined by commas); undefined if it hasn't been. */
-  builtOn: string | undefined;
+  /** The show has been generated: offers another variation beside the button. */
+  generated: boolean;
 }
 
-export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGenerate, openSignal, drops, dropsPlaced, onDropsChange, playheadMs, onSeek, builtOn }: Props) {
+export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGenerate, openSignal, generated }: Props) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<GenerateOptions>(loadOptions);
   const ref = useRef<HTMLDivElement>(null);
@@ -104,9 +97,6 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
   };
 
   const ready = state.status === 'ready';
-  // Moving a drop after generating offers a regenerate.
-  const dropsKey = drops.join(',');
-  const generated = builtOn !== undefined;
   const generate = (o: GenerateOptions) => {
     if (!ready) return;
     onGenerate(o);
@@ -121,13 +111,8 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
         <span className="generate-long">Auto-generate</span>
         <span className="generate-short">Generate</span>
       </button>
-      {generated && !open && builtOn !== dropsKey && (
-        <button className="generate-redo" disabled={!ready} onClick={() => generate(options)} data-tip="Build the show again around the drops as they are now">
-          <RefreshCw size={14} /> Regenerate
-        </button>
-      )}
       {generated && !open && (
-        <button className="generate-again" disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} data-tip="Generate a different variation">
+        <button className="generate-again" disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} data-tip="Another take on the whole show">
           <Shuffle size={15} />
         </button>
       )}
@@ -141,43 +126,6 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
           </div>
 
           <SongSummary state={state} />
-
-          {ready && (
-            <>
-              <div className="generate-label">
-                {drops.length === 1 ? 'The drop' : 'Drops'}
-                {dropsPlaced && (
-                  <button className="generate-link" onClick={() => onDropsChange(undefined)}>
-                    Use the song's
-                  </button>
-                )}
-              </div>
-              <div className="generate-drops">
-                {drops.map((t, i) => (
-                  <span key={t} className="generate-drop">
-                    <button onClick={() => onSeek(t)} data-tip="Jump there">
-                      {formatTime(t)}
-                    </button>
-                    <button onClick={() => onDropsChange(drops.filter((_, j) => j !== i))} aria-label={`Remove the drop at ${formatTime(t)}`} data-tip="Remove">
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))}
-                {drops.length === 0 && <span className="muted">None: the show stays even throughout.</span>}
-                <button
-                  className="generate-drop-add"
-                  onClick={() => onDropsChange([...new Set([...drops, Math.round(playheadMs())])].sort((a, b) => a - b))}
-                  data-tip="Put a drop where the playhead is"
-                >
-                  <Plus size={13} /> At the playhead
-                </button>
-              </div>
-              <p className="generate-hint">
-                Where every light hits at once, with a build before and the big moves after. Drag the red markers on the music to move them; double-click the music to
-                add one.
-              </p>
-            </>
-          )}
 
           <div className="generate-label">Style</div>
           <div className="generate-styles" role="radiogroup" aria-label="Style">
@@ -243,7 +191,7 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
           </div>
           <p className="generate-foot">
             For {profile.name}, {rangeLabel}.{' '}
-            {hasEffects ? 'Replaces the effects there; Ctrl/⌘ Z undoes it.' : 'You can edit everything afterwards.'}
+            {hasEffects ? 'Replaces the effects there, hand edits included; Ctrl/⌘ Z undoes it.' : 'You can edit everything afterwards.'}
           </p>
         </div>
       )}

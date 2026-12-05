@@ -2645,78 +2645,11 @@ button.primary kbd {
 }
 
 /* Drops in the Auto-generate panel */
-.generate-link {
-  padding: 0;
-  height: auto;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 550;
-}
-
-.generate-link:hover {
-  border: none;
-  background: none;
-  text-decoration: underline;
-}
-
-.generate-drops {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.generate-drop {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  border-radius: 6px;
-  background: rgb(255 59 59 / 0.16);
-  border: 1px solid rgb(255 59 59 / 0.45);
-}
-
-.generate-drop button {
-  height: 22px;
-  padding: 0 6px;
-  border: none;
-  background: none;
-  color: #ffb4b4;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.generate-drop button:hover {
-  border: none;
-  background: rgb(255 59 59 / 0.25);
-  color: #fff;
-}
-
-.generate-drop-add {
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
 .generate-hint {
   margin: 8px 0 0;
   color: #6b727c;
   font-size: 11px;
   line-height: 1.4;
-}
-
-.generate-redo {
-  gap: 6px;
-  border-color: rgb(255 59 59 / 0.6);
-  background: rgb(255 59 59 / 0.16);
-  color: #ffd0d0;
-}
-
-.generate-redo:hover {
-  background: rgb(255 59 59 / 0.28);
 }
 
 /* ==========================================================================
@@ -3876,4 +3809,317 @@ button.inspector-action.open {
     min-width: 22px;
     padding: 0 3px;
   }
+}
+
+/* ---------- Arrangement: Auto / Manual, the palette of parts, a part's card ---------- */
+
+.view-toggle {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.repeat + .view-toggle {
+  margin-left: 0;
+}
+
+.view-toggle button {
+  height: 24px;
+  padding: 0 11px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+}
+
+.view-toggle button:hover:not(.on) {
+  color: var(--fg);
+  background: transparent;
+}
+
+.view-toggle button.on {
+  color: #fff;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.inspector.simple {
+  height: auto;
+  min-height: 30px;
+  align-items: flex-start;
+}
+
+.inspector.simple .view-toggle {
+  margin-left: 0;
+}
+
+.part-palette {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.part-palette-label {
+  flex: none;
+  padding-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.part-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+button.part-chip {
+  --part: #888;
+  height: 26px;
+  gap: 6px;
+  padding: 0 9px 0 7px;
+  font-size: 12px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--part) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--part) 38%, transparent);
+  border-radius: 999px;
+  cursor: grab;
+  transition:
+    background 0.12s,
+    transform 0.12s;
+}
+
+button.part-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--part) 28%, var(--surface));
+  border-color: color-mix(in srgb, var(--part) 70%, transparent);
+  transform: translateY(-1px);
+}
+
+button.part-chip:active:not(:disabled) {
+  cursor: grabbing;
+  transform: none;
+}
+
+.part-dot {
+  --part: inherit;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--part);
+  border-radius: 50%;
+}
+
+.part-palette-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+}
+
+button.part-update {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.auto-update {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-2);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.auto-update input[role='switch'] {
+  flex: none;
+  appearance: none;
+  position: relative;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.auto-update input[role='switch']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--fg-2);
+  border-radius: 50%;
+  transition:
+    transform 140ms ease,
+    background 140ms ease;
+}
+
+.auto-update input[role='switch']:checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.auto-update input[role='switch']:checked::after {
+  background: #fff;
+  transform: translateX(12px);
+}
+
+.part-card {
+  position: absolute;
+  z-index: 25;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  background: rgb(22 25 30 / 0.97);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  animation: pop-in 0.14s var(--ease-out);
+}
+
+.part-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.part-card-head strong {
+  font-size: 14px;
+}
+
+.part-card-head .muted {
+  flex: 1;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.part-card-head .part-dot {
+  width: 10px;
+  height: 10px;
+}
+
+.part-card-hint {
+  margin: -4px 0 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.part-card-note {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  color: #f3d58a;
+  font-size: 12px;
+  line-height: 1.4;
+  background: rgb(240 180 41 / 0.08);
+  border: 1px solid rgb(240 180 41 / 0.25);
+  border-radius: 8px;
+}
+
+.part-card-note svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.part-card-label {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.part-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.part-kinds button.part-chip {
+  height: 26px;
+  cursor: pointer;
+  background: transparent;
+  border-color: var(--border);
+}
+
+.part-kinds button.part-chip.on {
+  color: #fff;
+  background: color-mix(in srgb, var(--part) 32%, var(--surface));
+  border-color: var(--part);
+}
+
+.part-card .segmented {
+  align-self: flex-start;
+}
+
+.part-card .segmented button {
+  width: auto;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.part-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.part-check span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.part-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.part-card-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+button.quiet-danger {
+  color: var(--fg-2);
+  background: transparent;
+  border-color: transparent;
+}
+
+button.quiet-danger:hover:not(:disabled) {
+  color: var(--bad);
+  background: rgb(255 90 90 / 0.12);
+  border-color: transparent;
 }

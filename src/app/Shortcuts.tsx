@@ -80,6 +80,7 @@ function groups(hasBeats: boolean): { title: string; rows: Row[] }[] {
         [k(MOD_KEY, 'K'), 'Find a song'],
         [k('G'), 'Auto-generate'],
         [k('R'), 'Repeat the selection along the beat'],
+        [k('V'), 'Switch between Auto and Manual'],
         [k('T'), 'Watch: just the car'],
         [k(MOD_KEY, 'E'), 'Export'],
         [or(k('+'), k('−')), 'Zoom in / out'],
