@@ -11,6 +11,7 @@ import {
   Magnet,
   Maximize2,
   Redo2,
+  Repeat2,
   Square,
   Trash2,
   TrendingDown,
@@ -21,7 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { CHANNELS_BY_ID } from '../core/channels';
 import {
   CLOSURE_KINDS,
@@ -36,6 +37,8 @@ import {
   type EffectKind,
   type LightEffectKind,
 } from '../core/project';
+import { formatTime } from '../core/validate';
+import { useDismiss } from './useDismiss';
 import type { Editor } from './useEditor';
 
 const hotkeyFor = (kind: EffectKind) => Object.entries(EFFECT_HOTKEYS).find(([, k]) => k === kind)?.[0]?.toUpperCase();
@@ -61,7 +64,7 @@ const CLOSURE_BRUSHES: { kind: ClosureEffectKind; icon: ReactNode }[] = [
 
 function IconButton({ title, onClick, disabled, active, children }: { title: string; onClick: () => void; disabled?: boolean; active?: boolean; children: ReactNode }) {
   return (
-    <button className={`tool${active ? ' active' : ''}`} title={title} aria-label={title} aria-pressed={active} onClick={onClick} disabled={disabled}>
+    <button className={`tool${active ? ' active' : ''}`} data-tip={title} aria-label={title} aria-pressed={active} onClick={onClick} disabled={disabled}>
       {children}
     </button>
   );
@@ -71,15 +74,22 @@ interface Props {
   editor: Editor;
   /** Shown first in the toolbar (the Auto-generate button). */
   lead?: ReactNode;
+  /** The song has a beat grid, so repeats can follow it. */
+  hasBeats: boolean;
+  onRepeat: (count: number, every: number | 'span') => void;
   onMirror: () => void;
   onDelete: () => void;
   onChangeSelected: (change: (e: Effect) => Effect) => void;
   zoom: (factor: number | 'fit') => void;
 }
 
-export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected, zoom }: Props) {
+export function ComposerBar({ editor, lead, hasBeats, onRepeat, onMirror, onDelete, onChangeSelected, zoom }: Props) {
   const selected = editor.project?.effects.filter((e) => editor.selection.has(e.id)) ?? [];
   const single = selected.length === 1 ? selected[0] : undefined;
+  const families = new Set(selected.map((e) => isClosureKind(e.kind)));
+  const sameKind = selected.length > 0 && selected.every((e) => e.kind === selected[0]!.kind) ? selected[0]!.kind : undefined;
+  const from = selected.length ? Math.min(...selected.map((e) => e.startMs)) : 0;
+  const to = selected.length ? Math.max(...selected.map((e) => e.endMs)) : 0;
 
   return (
     <div className="composer-bar">
@@ -90,7 +100,7 @@ export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected
         {LIGHT_BRUSHES.map((b) => (
           <IconButton
             key={b.kind}
-            title={`${EFFECT_LABELS[b.kind]}${hotkeyFor(b.kind) ? ` (${hotkeyFor(b.kind)})` : ''}`}
+            title={`Draw: ${EFFECT_LABELS[b.kind].toLowerCase()}${hotkeyFor(b.kind) ? ` (${hotkeyFor(b.kind)})` : ''}`}
             active={editor.lightBrush === b.kind}
             onClick={() => editor.setLightBrush(b.kind)}
           >
@@ -104,7 +114,7 @@ export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected
         {CLOSURE_BRUSHES.map((b) => (
           <IconButton
             key={b.kind}
-            title={b.kind === 'move' ? 'Move to a position: click higher on the row to open further' : `${EFFECT_LABELS[b.kind]}${b.kind === 'stop' ? ' (F on a door row)' : hotkeyFor(b.kind) ? ` (${hotkeyFor(b.kind)})` : ''}`}
+            title={b.kind === 'move' ? 'Draw: move to a position. Click higher on the row to open further' : `Draw: ${EFFECT_LABELS[b.kind].toLowerCase()}${b.kind === 'stop' ? ' (F)' : hotkeyFor(b.kind) ? ` (${hotkeyFor(b.kind)})` : ''}`}
             active={editor.closureBrush === b.kind}
             onClick={() => editor.setClosureBrush(b.kind)}
           >
@@ -113,16 +123,16 @@ export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected
         ))}
       </div>
       <div className="tool-group" role="group" aria-label="Editing">
-        <IconButton title="Snap to grid (hold Alt to bypass)" active={editor.snap} onClick={() => editor.setSnap(!editor.snap)}>
+        <IconButton title={editor.snap ? 'Snapping to the beat grid. Hold Alt to place freely' : 'Snap to the beat grid'} active={editor.snap} onClick={() => editor.setSnap(!editor.snap)}>
           <Magnet size={15} />
         </IconButton>
-        <IconButton title="Undo (Ctrl/⌘ Z)" onClick={editor.undo} disabled={!editor.canUndo}>
+        <IconButton title="Undo (Ctrl Z)" onClick={editor.undo} disabled={!editor.canUndo}>
           <Undo2 size={15} />
         </IconButton>
-        <IconButton title="Redo (Ctrl/⌘ Shift Z)" onClick={editor.redo} disabled={!editor.canRedo}>
+        <IconButton title="Redo (Ctrl Shift Z)" onClick={editor.redo} disabled={!editor.canRedo}>
           <Redo2 size={15} />
         </IconButton>
-        <IconButton title="Mirror to the other side (M)" onClick={onMirror} disabled={selected.length === 0}>
+        <IconButton title="Copy to the other side of the car (M)" onClick={onMirror} disabled={selected.length === 0}>
           <FlipHorizontal2 size={15} />
         </IconButton>
         <IconButton title="Delete (Del)" onClick={onDelete} disabled={selected.length === 0}>
@@ -131,13 +141,13 @@ export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected
       </div>
 
       <div className="tool-group push-right" role="group" aria-label="Zoom">
-        <IconButton title="Zoom out" onClick={() => zoom(1 / 1.5)}>
+        <IconButton title="Zoom out (-)" onClick={() => zoom(1 / 1.5)}>
           <ZoomOut size={15} />
         </IconButton>
-        <IconButton title="Zoom in (Ctrl/⌘ + scroll)" onClick={() => zoom(1.5)}>
+        <IconButton title="Zoom in (+)" onClick={() => zoom(1.5)}>
           <ZoomIn size={15} />
         </IconButton>
-        <IconButton title="Fit the whole show" onClick={() => zoom('fit')}>
+        <IconButton title="Fit the whole show (0)" onClick={() => zoom('fit')}>
           <Maximize2 size={15} />
         </IconButton>
       </div>
@@ -191,15 +201,88 @@ export function ComposerBar({ editor, lead, onMirror, onDelete, onChangeSelected
             )}
           </>
         ) : selected.length > 1 ? (
-          <span className="inspector-channel">{selected.length} effects selected</span>
+          <>
+            <span className="inspector-channel">{selected.length} effects</span>
+            <span className="inspector-span">
+              {formatTime(from)} – {formatTime(to)}
+            </span>
+            {families.size === 1 && (
+              <select
+                value={sameKind ?? ''}
+                onChange={(e) => e.target.value && onChangeSelected((fx) => ({ ...fx, kind: e.target.value as EffectKind }))}
+                aria-label="Effect type for all selected"
+              >
+                {!sameKind && <option value="">Mixed types</option>}
+                {(families.has(true) ? CLOSURE_KINDS : LIGHT_KINDS).map((k) => (
+                  <option key={k} value={k}>
+                    {EFFECT_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </>
         ) : (
           <span className="inspector-hint">
-            Drag on a row to draw · double-click adds 1 s · drag edges to resize · <kbd>←</kbd> <kbd>→</kbd> step by beat · <kbd>?</kbd> all
-            shortcuts
+            Drag on a row to draw · drag an effect to move it, its edges to resize · right-click for more · <kbd>?</kbd> all shortcuts
           </span>
         )}
+        {selected.length > 0 && <RepeatButton hasBeats={hasBeats} onRepeat={onRepeat} />}
       </div>
+    </div>
+  );
+}
 
+const EVERY: { value: string; label: string; beats?: number }[] = [
+  { value: '0.5', label: 'half beat', beats: 0.5 },
+  { value: '1', label: 'beat', beats: 1 },
+  { value: '2', label: '2 beats', beats: 2 },
+  { value: '4', label: 'bar', beats: 4 },
+  { value: '8', label: '2 bars', beats: 8 },
+  { value: 'span', label: 'back to back' },
+];
+
+/** Repeats the selection along the beat: the quick way to lay down a pattern. */
+function RepeatButton({ hasBeats, onRepeat }: { hasBeats: boolean; onRepeat: (count: number, every: number | 'span') => void }) {
+  const [open, setOpen] = useState(false);
+  const [count, setCount] = useState(3);
+  const [every, setEvery] = useState(hasBeats ? '1' : 'span');
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(open, ref, useCallback(() => setOpen(false), []));
+  const choice = hasBeats ? every : 'span';
+  return (
+    <div className="repeat" ref={ref}>
+      <button className={`inspector-action${open ? ' open' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-tip={open ? undefined : 'Repeat the selection along the beat (R repeats once)'}>
+        <Repeat2 size={14} /> Repeat
+      </button>
+      {open && (
+        <form
+          className="repeat-panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onRepeat(Math.max(1, Math.min(200, count)), choice === 'span' ? 'span' : Number(choice));
+            setOpen(false);
+          }}
+        >
+          <label>
+            <span>Copies</span>
+            <input type="number" min={1} max={200} value={count} onChange={(e) => setCount(Number(e.target.value) || 1)} autoFocus />
+          </label>
+          <label>
+            <span>Every</span>
+            <select value={choice} onChange={(e) => setEvery(e.target.value)} disabled={!hasBeats}>
+              {EVERY.filter((o) => hasBeats || o.value === 'span').map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="primary">
+            Repeat
+          </button>
+          {!hasBeats && <p className="muted small">No beat found in this song, so copies go one after another.</p>}
+        </form>
+      )}
     </div>
   );
 }

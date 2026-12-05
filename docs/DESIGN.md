@@ -171,6 +171,7 @@ audio ──▶ analysis (Worker) ──▶ choreograph(style, profile) ──�
 | **M6a HQ assets** | Tesla's own textured Model S and Cybertruck models, with every light and moving part wired from Tesla's xLights layout; Model X, both Model 3s and both Model Ys from rigged Creative Commons community models (§10b). Still to do: models with verified provenance (licensed or commissioned), and the 2021+ Model X front bumper | ✅ first pass |
 | **M6b Paint** | Factory paint colors per model version and year, a custom color with finish (gloss, metallic, satin, matte), and a reflections switch | ✅ first pass |
 | **M6c Scene** | Wet parking lot at night (mirror reflections streaked by puddles), slow auto-rotate while playing | ✅ first pass |
+| **M6d Release polish** | Start screen with a looping demo and the user's saved shows (several shows kept in the browser with their music), a guided first show, export with USB steps, styled tooltips and menus, keyboard-friendly dialogs, a watch mode, repeat-along-the-beat, a phone-friendly start screen, crash screen | ✅ first pass |
 | **M7 Community** | Accounts, cloud projects, share/browse shows, multi-car shows | |
 
 ## 10. Technology choices

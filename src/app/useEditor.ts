@@ -15,6 +15,8 @@ export interface Editor {
   canUndo: boolean;
   canRedo: boolean;
   load(project: Project): void;
+  /** No show open. */
+  close(): void;
   /** Replaces the effects; `record` adds an undo step (false while dragging). */
   setEffects(effects: readonly Effect[], record: boolean): void;
   /** Starts an undoable change that will be applied in pieces (e.g. a drag). */
@@ -73,6 +75,12 @@ export function useEditor(): Editor {
         future.current = [];
         setSelection(new Set());
         setProject(p);
+      },
+      close() {
+        past.current = [];
+        future.current = [];
+        setSelection(new Set());
+        setProject(undefined);
       },
       setEffects,
       beginChange: pushHistory,

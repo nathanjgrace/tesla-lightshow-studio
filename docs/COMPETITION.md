@@ -28,6 +28,8 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 5. **Respect for xLights users.** Tesla's xLights hotkeys (F, E/D/C, W/S/X, Q/A/Z) work the same way.
 7. **Every channel explained on your car.** Hover a channel name for a close-up of the exact lamp segment (or door) it drives on the chosen model, plus how that car treats it. Users of other tools complain they can't tell what controls do.
 6. **The best-looking preview.** Tesla's own textured 3D models, wired light by light from Tesla's xLights layout: the Model S and Cybertruck as Tesla made them (including every Cybertruck light bar LED), and detailed community models of the Model X, both Model 3s and both Model Ys (including the 2025 light bars), each with interiors and working doors. The car sits in a wet parking lot that reflects the show, in the paint it was sold in. Competitors use generic or stylized models.
+8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song, press one button, and the show plays; export comes with the USB steps. No account, no install, no paywall in the way.
+9. **Your shows stay with you.** Every show is saved in the browser as you work (music included) and listed on the start screen: rename, duplicate, delete, reopen. Nothing is uploaded.
 
 ## Must match (or beat)
 
@@ -43,6 +45,10 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 | Beat grid snapping | ✅ beat and bar lines, section labels, snapping to beat subdivisions |
 | Many audio formats (That Lightshow takes MP3, WAV, M4A, AAC, OGG, FLAC) | ✅ same set plus Opus; always exported as 44.1 kHz WAV |
 | Drag a song onto the page to start | ✅ |
+| Guided first run | ✅ start screen with a live demo on the 3D car, one card to pick the car and style, then the show plays itself |
+| A saved library of your own shows | ✅ kept in the browser, no account (rivals need a login) |
+| Copy a pattern along the beat | ✅ Repeat (R): the selection again every beat, bar or several |
+| Full-screen preview | ✅ Watch (T) hides the editor |
 | Type a song name, pick from autocomplete | ✅ legally: Apple's iTunes Search with previews and an Apple Music link, then the user adds their own copy, so exports are full-length shows (competitors reportedly build on Apple's 30-second preview clips, which caps a show at 30 seconds and isn't allowed by the preview license) |
 
 ## Decisions

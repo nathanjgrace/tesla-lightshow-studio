@@ -1,6 +1,6 @@
 {
   "name": "tesla-lightshow-studio",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "description": "A web app for creating Tesla light shows, from one-click auto-generation to frame-level control.",
   "license": "AGPL-3.0-only",

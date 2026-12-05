@@ -197,6 +197,32 @@ export function mirrored(effects: readonly Effect[]): Effect[] {
   });
 }
 
+/**
+ * How far to shift each repeat of something that starts at `fromMs`: every
+ * `everyBeats` beats along the song's own beat grid (which is rarely perfectly
+ * even), so repeats stay on the beat. Stops at the end of the grid.
+ */
+export function beatOffsets(beats: readonly number[], fromMs: number, everyBeats: number, count: number): number[] {
+  if (!beats.length || everyBeats <= 0) return [];
+  let first = 0;
+  for (let i = 1; i < beats.length; i++) if (Math.abs(beats[i]! - fromMs) < Math.abs(beats[first]! - fromMs)) first = i;
+  const out: number[] = [];
+  for (let k = 1; k <= count; k++) {
+    const at = first + k * everyBeats;
+    // Half beats: halfway between two grid beats.
+    const lo = beats[Math.floor(at)];
+    const hi = beats[Math.ceil(at)];
+    if (lo === undefined || hi === undefined) break;
+    out.push(lo + (hi - lo) * (at - Math.floor(at)) - beats[first]!);
+  }
+  return out;
+}
+
+/** Copies of the effects shifted by each offset, dropping any that would run past the end of the show. */
+export function repeated(effects: readonly Effect[], offsets: readonly number[], durationMs: number): Effect[] {
+  return offsets.flatMap((by) => (effects.some((e) => e.endMs + by > durationMs) ? [] : effects.map((e) => ({ ...e, id: newEffectId(), startMs: e.startMs + by, endMs: e.endMs + by }))));
+}
+
 export const EFFECT_LABELS: Record<EffectKind, string> = {
   on: 'On',
   on500: 'Fade in 0.5 s',

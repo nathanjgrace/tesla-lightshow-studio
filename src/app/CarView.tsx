@@ -1,4 +1,4 @@
-import { Rotate3d } from 'lucide-react';
+import { Maximize2, Minimize2, Rotate3d } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Simulation } from '../core/simulate';
 import type { VehicleProfile } from '../core/vehicles';
@@ -8,27 +8,8 @@ import { loadTeslaAsset, teslaMeshFor, type TeslaAsset, type TeslaMeshModel } fr
 import type { CarLook } from './carLook';
 import { LightMap } from './LightMap';
 import type { Playback } from './playback';
+import { store, storedFlag } from './storage';
 
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Not remembered in private browsing; that's fine.
-  }
-}
-
-const storedFlag = (key: string, fallback: boolean) => {
-  const v = stored(key);
-  return v === null ? fallback : v === '1';
-};
 
 type ModelState = { model: string; progress: number; asset?: TeslaAsset | GlbAsset; failed?: boolean };
 
@@ -39,9 +20,14 @@ interface Props {
   look: CarLook;
   /** Hands the 3D scene up, for channel previews in the composer. */
   onScene?: (scene: CarScene | undefined) => void;
+  /** The start screen's demo: always circling, no editing chrome. */
+  demo?: boolean;
+  /** Just the car, filling the window. */
+  theater?: boolean;
+  onTheater?: (on: boolean) => void;
 }
 
-export function CarView({ sim, vehicle, playback, look, onScene }: Props) {
+export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, onTheater }: Props) {
   const body = vehicle.body;
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<CarScene>();
@@ -49,9 +35,12 @@ export function CarView({ sim, vehicle, playback, look, onScene }: Props) {
   const [spin, setSpin] = useState(() => storedFlag('autoRotate', true));
 
   useEffect(() => {
-    scene?.setAutoRotate(spin);
-    store('autoRotate', spin ? '1' : '0');
-  }, [scene, spin]);
+    scene?.setAutoRotate(spin || !!demo || !!theater);
+  }, [scene, spin, demo, theater]);
+  const chooseSpin = (on: boolean) => {
+    setSpin(on);
+    store('autoRotate', on ? '1' : '0');
+  };
 
   useEffect(() => {
     if (!scene) return;
@@ -122,7 +111,7 @@ export function CarView({ sim, vehicle, playback, look, onScene }: Props) {
   }, [scene, sim, playback]);
 
   return (
-    <div className="car-view">
+    <div className={`car-view${demo ? ' demo' : ''}`}>
       <div ref={host} className="car-canvas" />
       {error && <p className="pane-message">3D preview isn't available in this browser: {error}</p>}
       <div className="pane-badge">
@@ -148,13 +137,15 @@ export function CarView({ sim, vehicle, playback, look, onScene }: Props) {
           )}
         </span>
       </div>
-      <LightMap scene={scene} sim={sim} playback={playback} vehicle={vehicle} />
+      {demo && <span className="demo-tag">Demo show · no sound</span>}
+      {!demo && !theater && <LightMap scene={scene} sim={sim} playback={playback} vehicle={vehicle} />}
       <div className="camera-presets" role="group" aria-label="Camera views">
         <button
           className={`icon-toggle${spin ? ' on' : ''}`}
-          onClick={() => setSpin(!spin)}
+          onClick={() => chooseSpin(!spin)}
           aria-pressed={spin}
-          title={spin ? 'Auto-rotate is on: the camera slowly circles the car while the show plays' : 'Auto-rotate is off'}
+          data-tip={spin ? 'The camera circles the car while the show plays' : 'Circle the car while the show plays'}
+          data-tip-side="top"
         >
           <Rotate3d size={14} />
           Auto-rotate
@@ -165,13 +156,22 @@ export function CarView({ sim, vehicle, playback, look, onScene }: Props) {
             key={p.name}
             onClick={() => {
               // Picking a view means "hold it here".
-              setSpin(false);
+              chooseSpin(false);
               scene?.flyTo(p);
             }}
           >
             {p.name}
           </button>
         ))}
+        {onTheater && (
+          <>
+            <span className="preset-gap" />
+            <button className="icon-toggle" onClick={() => onTheater(!theater)} aria-pressed={!!theater} data-tip={theater ? 'Back to the editor (Esc)' : 'Watch full size (T)'} data-tip-side="top">
+              {theater ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {theater ? 'Exit' : 'Watch'}
+            </button>
+          </>
+        )}
       </div>
       <p className="car-hint">Drag to rotate · scroll or pinch to zoom · right-drag to pan</p>
     </div>

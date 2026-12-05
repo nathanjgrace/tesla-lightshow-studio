@@ -4,6 +4,7 @@ import { channel, CHANNELS_BY_ID } from './channels';
 import { CLOSURE_BYTES, decodeClosure, LIGHT_BYTES } from './encoding';
 import { readFseq } from './fseq';
 import {
+  beatOffsets,
   blankProject,
   compileProject,
   effectFamily,
@@ -11,6 +12,7 @@ import {
   newEffectId,
   placeEffects,
   projectFromShow,
+  repeated,
   type Effect,
 } from './project';
 import { simulate } from './simulate';
@@ -115,6 +117,24 @@ describe('placeEffects', () => {
     const r = placeEffects([a], [{ ...a, startMs: 1000, endMs: 1500 }]);
     expect(r).toHaveLength(1);
     expect(r[0]!.startMs).toBe(1000);
+  });
+});
+
+describe('repeating', () => {
+  const at = (startMs: number, endMs: number): Effect => ({ id: `r${startMs}`, channel: 'leftTail', startMs, endMs, kind: 'on' });
+
+  it('follows the song\'s own beats, even when they drift', () => {
+    const beats = [0, 500, 1010, 1500, 2020, 2500];
+    expect(beatOffsets(beats, 20, 1, 3)).toEqual([500, 1010, 1500]);
+    expect(beatOffsets(beats, 510, 2, 5)).toEqual([1000, 2000]);
+    expect(beatOffsets(beats, 0, 0.5, 2)).toEqual([250, 500]);
+    expect(beatOffsets([], 0, 1, 3)).toEqual([]);
+  });
+
+  it('copies the effects at each offset and stops at the end of the show', () => {
+    const copies = repeated([at(0, 100), at(200, 300)], [1000, 2000, 3000], 2400);
+    expect(copies.map((e) => [e.startMs, e.endMs])).toEqual([[1000, 1100], [1200, 1300], [2000, 2100], [2200, 2300]]);
+    expect(new Set(copies.map((e) => e.id)).size).toBe(4);
   });
 });
 

@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowUpRight,
+  CircleCheck,
   FolderOpen,
   Info,
   LoaderCircle,
@@ -29,7 +30,7 @@ const SOURCE_HOSTS: Record<SongSource, string> = { apple: 'itunes.apple.com', de
 
 type Status = 'idle' | 'loading' | 'done' | 'error';
 
-function Artwork({ url, px, className = '' }: { url: string | undefined; px: number; className?: string }) {
+export function Artwork({ url, px, className = '' }: { url: string | undefined; px: number; className?: string }) {
   const src = url && artworkAt(url, px);
   // Fades in once loaded; a cached image can finish before React sees onLoad, hence the ref check.
   const [loaded, setLoaded] = useState<string>();
@@ -65,7 +66,7 @@ function ListenLink({ url, source = 'apple', compact }: { url: string | undefine
       rel="noopener noreferrer"
       tabIndex={compact ? -1 : undefined}
       onClick={(e) => e.stopPropagation()}
-      title={`Open this song in ${name}`}
+      data-tip={`Open this song in ${name}`}
     >
       Listen on {name} <ArrowUpRight size={12} />
     </a>
@@ -288,7 +289,7 @@ export function SongSearchDialog({
           togglePreview(song);
         }}
         aria-label={on ? `Stop preview of ${song.title}` : `Play a preview of ${song.title}`}
-        title={on ? 'Stop preview' : 'Play 30-second preview'}
+        data-tip={on ? 'Stop preview' : 'Play 30-second preview'}
       >
         <span className="song-play-icon">{on ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}</span>
         {labeled && (on ? 'Stop preview' : 'Preview')}
@@ -500,16 +501,16 @@ export function SongSearchDialog({
 }
 
 /** Artwork and "Title · Artist", for the show menu in the top bar. */
-export function SongBadge({ song }: { song: SongInfo }) {
+export function SongBadge({ song, title }: { song: SongInfo; title?: string }) {
   return (
     <span className="song-badge">
       <Artwork url={song.artworkUrl} px={60} className="tiny" />
       <span className="truncate">
-        <span className="song-badge-title">{song.title}</span>
+        <span className="song-badge-title">{title ?? song.title}</span>
         <span className="song-badge-artist"> · {song.artist}</span>
       </span>
       {song.clip && (
-        <span className="song-badge-clip" title="This show uses the song's 30-second preview from Deezer">
+        <span className="song-badge-clip" data-tip="This show uses the song's 30-second preview from Deezer">
           30 s clip
         </span>
       )}
@@ -525,7 +526,7 @@ export function Toast({
   onClose,
 }: {
   message: string;
-  tone?: 'info' | 'warn';
+  tone?: 'info' | 'warn' | 'good';
   action?: { label: string; onSelect: () => void };
   onClose: () => void;
 }) {
@@ -535,7 +536,7 @@ export function Toast({
   }, [message, onClose]);
   return (
     <div className={`toast ${tone}`} role="status">
-      {tone === 'warn' ? <TriangleAlert size={16} className="toast-icon" /> : <Music size={16} className="toast-icon" />}
+      {tone === 'warn' ? <TriangleAlert size={16} className="toast-icon" /> : tone === 'good' ? <CircleCheck size={16} className="toast-icon" /> : <Music size={16} className="toast-icon" />}
       <span>{message}</span>
       {action && (
         <button
@@ -551,28 +552,6 @@ export function Toast({
       <button className="toast-close" onClick={onClose} aria-label="Dismiss">
         <X size={14} />
       </button>
-    </div>
-  );
-}
-
-/** Shown in the composer when no show is open. */
-export function StartState({ onFind, onOpen }: { onFind: () => void; onOpen: () => void }) {
-  return (
-    <div className="start-state">
-      <span className="start-mark">
-        <Music size={22} />
-      </span>
-      <h2>Start a light show</h2>
-      <p className="muted">Pick the song first. The show is built around its music.</p>
-      <div className="start-actions">
-        <button className="primary" onClick={onFind}>
-          <Search size={16} /> Find a song… <kbd>{MOD_KEY} K</kbd>
-        </button>
-        <button onClick={onOpen}>
-          <FolderOpen size={16} /> Open a show file…
-        </button>
-      </div>
-      <p className="muted small">Or drop a song or a .fseq show anywhere on this page.</p>
     </div>
   );
 }

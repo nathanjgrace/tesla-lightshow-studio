@@ -36,7 +36,7 @@ function closureSummary(profile: VehicleProfile): string {
   return names.length ? names.join(', ').replace(/^./, (c) => c.toUpperCase()) : 'This car has no moving parts in shows';
 }
 
-function loadOptions(): GenerateOptions {
+export function loadOptions(): GenerateOptions {
   try {
     const v = JSON.parse(localStorage.getItem('generate') ?? '{}') as Partial<GenerateOptions>;
     return {
@@ -66,9 +66,11 @@ interface Props {
   onDropsChange: (drops: number[] | undefined) => void;
   playheadMs: () => number;
   onSeek: (timeMs: number) => void;
+  /** The drops the current show was last generated with (joined by commas); undefined if it hasn't been. */
+  builtOn: string | undefined;
 }
 
-export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGenerate, openSignal, drops, dropsPlaced, onDropsChange, playheadMs, onSeek }: Props) {
+export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGenerate, openSignal, drops, dropsPlaced, onDropsChange, playheadMs, onSeek, builtOn }: Props) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<GenerateOptions>(loadOptions);
   const ref = useRef<HTMLDivElement>(null);
@@ -102,15 +104,12 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
   };
 
   const ready = state.status === 'ready';
-  const [generated, setGenerated] = useState(false);
-  // The drops the last generated show was built on: moving one offers a regenerate.
+  // Moving a drop after generating offers a regenerate.
   const dropsKey = drops.join(',');
-  const [builtOn, setBuiltOn] = useState<string>();
+  const generated = builtOn !== undefined;
   const generate = (o: GenerateOptions) => {
     if (!ready) return;
     onGenerate(o);
-    setGenerated(true);
-    setBuiltOn(dropsKey);
     setOpen(false);
   };
   const hasClosures = profile.channels.some((c) => c.kind === 'closure');
@@ -119,15 +118,16 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
     <div className="generate" ref={ref}>
       <button className={`generate-trigger${open ? ' open' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog">
         {state.status === 'pending' ? <LoaderCircle size={15} className="song-spin" /> : <Sparkles size={15} />}
-        Auto-generate
+        <span className="generate-long">Auto-generate</span>
+        <span className="generate-short">Generate</span>
       </button>
       {generated && !open && builtOn !== dropsKey && (
-        <button className="generate-redo" disabled={!ready} onClick={() => generate(options)} title="Build the show again around the drops as they are now">
+        <button className="generate-redo" disabled={!ready} onClick={() => generate(options)} data-tip="Build the show again around the drops as they are now">
           <RefreshCw size={14} /> Regenerate
         </button>
       )}
       {generated && !open && (
-        <button className="generate-again" disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} title="Generate a different variation">
+        <button className="generate-again" disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} data-tip="Generate a different variation">
           <Shuffle size={15} />
         </button>
       )}
@@ -155,10 +155,10 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
               <div className="generate-drops">
                 {drops.map((t, i) => (
                   <span key={t} className="generate-drop">
-                    <button onClick={() => onSeek(t)} title="Jump there">
+                    <button onClick={() => onSeek(t)} data-tip="Jump there">
                       {formatTime(t)}
                     </button>
-                    <button onClick={() => onDropsChange(drops.filter((_, j) => j !== i))} aria-label={`Remove the drop at ${formatTime(t)}`} title="Remove">
+                    <button onClick={() => onDropsChange(drops.filter((_, j) => j !== i))} aria-label={`Remove the drop at ${formatTime(t)}`} data-tip="Remove">
                       <X size={12} />
                     </button>
                   </span>
@@ -167,7 +167,7 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
                 <button
                   className="generate-drop-add"
                   onClick={() => onDropsChange([...new Set([...drops, Math.round(playheadMs())])].sort((a, b) => a - b))}
-                  title="Put a drop where the playhead is"
+                  data-tip="Put a drop where the playhead is"
                 >
                   <Plus size={13} /> At the playhead
                 </button>
@@ -237,7 +237,7 @@ export function GenerateButton({ state, profile, rangeLabel, hasEffects, onGener
             <button className="primary" disabled={!ready} onClick={() => generate(options)}>
               <Sparkles size={15} /> Generate show
             </button>
-            <button disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} title="Generate a different variation">
+            <button disabled={!ready} onClick={() => generate(update({ seed: options.seed + 1 }))} data-tip="Generate a different variation">
               <Shuffle size={15} /> Variation
             </button>
           </div>
@@ -285,7 +285,7 @@ function SongSummary({ state }: { state: AnalysisState }) {
             key={s.startMs}
             className={`generate-section ${s.kind}`}
             style={{ flexGrow: (s.endMs - s.startMs) / total }}
-            title={`${SECTION_LABELS[s.kind]} · ${formatTime(s.startMs)}–${formatTime(s.endMs)}`}
+            data-tip={`${SECTION_LABELS[s.kind]} · ${formatTime(s.startMs)}–${formatTime(s.endMs)}`}
           >
             {(s.endMs - s.startMs) / total > 0.14 ? SECTION_LABELS[s.kind] : ''}
           </span>

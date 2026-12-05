@@ -95,7 +95,7 @@ export function PaintPicker({ vehicle, choice, onChange, reflections, onReflecti
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Paint: ${current.name}`}
-        title={`Paint: ${current.name} (preview only)`}
+        data-tip={`Paint: ${current.name} (preview only)`}
       >
         <span className="paint-dot" style={swatchStyle(current.hex, current.finish)} />
         {!compact && (
@@ -122,7 +122,7 @@ export function PaintPicker({ vehicle, choice, onChange, reflections, onReflecti
                   aria-checked={on}
                   className={`paint-swatch${on ? ' on' : ''}`}
                   style={swatchStyle(o.paint.hex, o.paint.finish)}
-                  title={`${o.paint.name}${o.paint.wrap ? ' (Tesla wrap)' : ''}${years ? ` · ${years}` : ''}`}
+                  data-tip={`${o.paint.name}${o.paint.wrap ? ' (Tesla wrap)' : ''}${years ? ` · ${years}` : ''}`}
                   aria-label={o.paint.name}
                   onClick={() => onChange({ paintId: o.paint.id })}
                 >
@@ -134,7 +134,7 @@ export function PaintPicker({ vehicle, choice, onChange, reflections, onReflecti
               role="radio"
               aria-checked={isCustom}
               className={`paint-swatch custom${isCustom ? ' on' : ''}`}
-              title="Custom color"
+              data-tip="Custom color"
               aria-label="Custom color"
               onClick={() => pickCustom(custom)}
             >

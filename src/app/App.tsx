@@ -1,27 +1,37 @@
 import {
+  Check,
   CircleCheck,
   CircleHelp,
   Columns2,
+  Copy,
   Download,
-  FilePlus2,
   FolderOpen,
+  Home as HomeIcon,
+  Info,
+  Keyboard,
   Library,
+  LifeBuoy,
   Music,
   Pause,
+  Pencil,
   Play,
+  Repeat,
   Rows2,
   Search,
   SkipBack,
-  Sparkles,
-  Repeat,
+  Trash2,
   TriangleAlert,
+  Usb,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { DEMO_DURATION_MS, demoProject } from '../core/demo';
 import { showFileName } from '../core/export';
 import { readFseq } from '../core/fseq';
+import { findDrops, generateShow, planSections, type GenerateOptions } from '../core/generate';
 import {
+  beatOffsets,
   blankProject,
   compileProject,
   effectFamily,
@@ -30,74 +40,83 @@ import {
   mirrored,
   newEffectId,
   projectFromShow,
+  repeated,
   type Effect,
   type EffectKind,
   type Project,
 } from '../core/project';
-import { findDrops, generateShow, planSections, type GenerateOptions } from '../core/generate';
 import { stepFrame, stepTime } from '../core/scrub';
 import { simulate } from '../core/simulate';
 import { bestMatch, durationWarning, guessFromFileName, songInfo, SOURCE_NAMES, type SongInfo } from '../core/songSearch';
 import { formatTime, issueApplies, validate, type Issue } from '../core/validate';
 import { DEFAULT_VEHICLE_ID, VEHICLES_BY_ID, vehiclesByModel, type VehicleProfile } from '../core/vehicles';
-import { DEFAULT_SHOW_ID, LIBRARY, type LibraryShow } from '../library/catalog';
+import { LIBRARY, type LibraryShow } from '../library/catalog';
 import { AUDIO_ACCEPT, audioType, fromZip, isAudioFile, loadLibraryShow, type LoadedFiles } from '../library/load';
 import { audioDurationMs, computePeaks, type Peaks } from './audio';
-import { CarView } from './CarView';
 import type { CarScene } from './car/CarScene';
-import { ChannelPreviews } from './channelPreviews';
 import { shortVehicleName, useCarLook } from './carLook';
-import { PaintPicker } from './PaintPicker';
-import { Shortcuts } from './Shortcuts';
+import { CarView } from './CarView';
+import { ChannelPreviews } from './channelPreviews';
 import { buildRows, Composer, type Range } from './Composer';
 import { ComposerBar } from './ComposerBar';
-import { ExportDialog, UsbHelpDialog, VinDialog } from './dialogs';
+import { AboutDialog, ConfirmDialog, ExportDialog, RenameDialog, UsbHelpDialog, VinDialog } from './dialogs';
 import { exportFseq, exportUsbZip } from './exportShow';
 import { GenerateButton, type AnalysisState } from './GeneratePanel';
+import { Home } from './Home';
+import { Menu } from './Menu';
 import { analyzeSong } from './musicAnalysis';
 import { searchSongs } from './musicSearch';
-import { Menu } from './Menu';
+import { PaintPicker } from './PaintPicker';
 import { Playback } from './playback';
-import { loadSession, saveSession } from './session';
-import { MOD_KEY, SongBadge, SongSearchDialog, StartState, Toast } from './SongSearch';
+import { QuickStart } from './QuickStart';
+import { Shortcuts } from './Shortcuts';
+import { deleteShow, duplicateShow, listShows, loadShow, newShowId, renameShow, saveShow, type ShowMeta, type ShowSource } from './shows';
+import { MOD_KEY, SongBadge, SongSearchDialog, Toast } from './SongSearch';
+import { store, stored } from './storage';
+import { Tooltips } from './Tooltip';
+import { useDismiss } from './useDismiss';
 import { useEditor } from './useEditor';
 
+declare const __APP_VERSION__: string;
+
 type Layout = 'side' | 'stack';
-type Modal = 'vin' | 'export' | 'help' | 'song' | undefined;
+type Modal =
+  | { kind: 'vin' | 'export' | 'help' | 'song' | 'about' }
+  | { kind: 'rename'; show?: ShowMeta }
+  | { kind: 'delete'; show?: ShowMeta }
+  | undefined;
 
 interface Doc {
   /** Changes whenever a different show is opened. */
   key: string;
+  /** Its id in "Your shows". */
+  id: string;
   title: string;
   audio: Blob | undefined;
-  /** Where it came from, for the File menu. */
-  source: { kind: 'library'; id: string } | { kind: 'file'; name: string } | { kind: 'new'; name: string };
-  /** The song behind a new show, from Apple's catalog (metadata only, never audio). */
+  /** Where it came from. */
+  source: ShowSource;
+  /** The song behind a new show, from a music catalog (metadata only). */
   song?: SongInfo;
+  createdAt: number;
+  /** Kept in "Your shows". Tesla's examples aren't until they're edited. */
+  keep: boolean;
 }
 
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+type ToastState = { message: string; tone?: 'info' | 'warn' | 'good'; action?: { label: string; onSelect: () => void } };
 
-function store(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage can be unavailable (private mode); settings just won't persist.
-  }
-}
+const REPO_ISSUES = 'https://github.com/nathanjgrace/tesla-lightshow-studio/issues/new';
 
 function IssueList({ issues, onSeek }: { issues: Issue[]; onSeek: (timeMs: number) => void }) {
   return (
     <ul>
       {issues.map((issue, i) => (
         <li key={i} className={`issue ${issue.severity}`}>
-          <button className="when" disabled={issue.timeMs === undefined} onClick={() => issue.timeMs !== undefined && onSeek(issue.timeMs)}>
+          <button
+            className="when"
+            disabled={issue.timeMs === undefined}
+            onClick={() => issue.timeMs !== undefined && onSeek(issue.timeMs)}
+            data-tip={issue.timeMs !== undefined ? 'Jump there' : undefined}
+          >
             {issue.timeMs !== undefined ? formatTime(issue.timeMs) : '—'}
           </button>
           <span>{issue.message}</span>
@@ -107,15 +126,12 @@ function IssueList({ issues, onSeek }: { issues: Issue[]; onSeek: (timeMs: numbe
   );
 }
 
-function initialShowId(): string {
-  const id = new URLSearchParams(location.search).get('show');
-  return LIBRARY.find((s) => s.id === id)?.id ?? DEFAULT_SHOW_ID;
-}
-
 let docCounter = 0;
 
 export function App() {
   const playback = useMemo(() => new Playback(), []);
+  /** Plays the start screen's demo show: no sound, looping. */
+  const demoPlayback = useMemo(() => new Playback(), []);
   const editor = useEditor();
   // Lets automated browser checks drive the app during development.
   if (import.meta.env.DEV) Object.assign(window, { __playback: playback, __editor: editor });
@@ -137,6 +153,8 @@ export function App() {
     const v = Number(stored('split'));
     return v > 0.15 && v < 0.85 ? v : 0.38;
   });
+  /** Just the car, as big as the window: for watching a show. */
+  const [theater, setTheater] = useState(false);
   const [vehicle, setVehicle] = useState<VehicleProfile>(
     () => VEHICLES_BY_ID.get(stored('vehicle') ?? '') ?? VEHICLES_BY_ID.get(DEFAULT_VEHICLE_ID)!,
   );
@@ -156,22 +174,33 @@ export function App() {
   const muted = useSyncExternalStore((cb) => playback.subscribeState(cb), () => playback.isMuted);
   const rate = useSyncExternalStore((cb) => playback.subscribeState(cb), () => playback.playbackRate);
   const [doc, setDoc] = useState<Doc>();
+  const [shows, setShows] = useState<ShowMeta[]>([]);
+  /** False until we know whether to open the last show or the start screen. */
+  const [booted, setBooted] = useState(false);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [range, setRange] = useState<Range>({ startMs: 0, endMs: 0 });
   const [peaks, setPeaks] = useState<Peaks>();
   const [analysis, setAnalysis] = useState<AnalysisState>({ status: 'none' });
   const [generateSignal, setGenerateSignal] = useState(0);
+  const [shortcutsSignal, setShortcutsSignal] = useState(0);
   /** Drops the user placed for Auto-generate; undefined uses the ones found in the song. */
   const [placedDrops, setPlacedDrops] = useState<number[]>();
+  /** The drops the open show was last generated with, to offer a regenerate when they move. */
+  const [builtOn, setBuiltOn] = useState<{ key: string; drops: string }>();
+  /** Shows where "I'll build it by hand" was chosen. */
+  const [byHand, setByHand] = useState<string>();
   const [loading, setLoading] = useState<{ label: string; progress?: number }>();
   const [error, setError] = useState<string>();
   const [checksOpen, setChecksOpen] = useState(false);
   const [modal, setModal] = useState<Modal>();
-  const [toast, setToast] = useState<{ message: string; tone?: 'info' | 'warn'; action?: { label: string; onSelect: () => void } }>();
+  const [toast, setToast] = useState<ToastState>();
   const loadToken = useRef(0);
   const zoomRef = useRef<(factor: number | 'fit') => void>(undefined);
   const clipboard = useRef<Effect[]>([]);
   const openInput = useRef<HTMLInputElement>(null);
   const songInput = useRef<HTMLInputElement>(null);
+  const checksRef = useRef<HTMLDivElement>(null);
+  useDismiss(checksOpen, checksRef, useCallback(() => setChecksOpen(false), []));
 
   // The show is compiled from the editable project; everything else derives from it.
   const show = useMemo(() => (editor.project ? compileProject(editor.project) : undefined), [editor.project]);
@@ -182,22 +211,102 @@ export function App() {
   const otherIssues = useMemo(() => allIssues.filter((i) => !issueApplies(i, vehicle)), [allIssues, vehicle]);
   const durationMs = show ? show.frameCount * show.stepTimeMs : 0;
 
+  const home = booted && !doc && !loading;
+
+  // The start screen's car plays a short demo show, silently, on a loop.
+  const demoSim = useMemo(() => (home ? simulate(compileProject(demoProject(vehicle)), vehicle) : undefined), [home, vehicle]);
+  useEffect(() => {
+    if (!home) return;
+    demoPlayback.setSource(undefined, DEMO_DURATION_MS);
+    demoPlayback.setLoop({ startMs: 0, endMs: DEMO_DURATION_MS });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) demoPlayback.play();
+    return () => demoPlayback.pause();
+  }, [home, demoPlayback]);
+
+  const refreshShows = useCallback(() => void listShows().then(setShows), []);
+
+  // ---- Saving -------------------------------------------------------------
+
+  /** Shows whose audio is already stored, so it isn't rewritten on every edit. */
+  const audioStored = useRef(new Set<string>());
+  /** The project as it was opened: an example is only kept once it differs. */
+  const opened = useRef<{ key: string; project: Project }>(undefined);
+  const pendingSave = useRef<() => void>(undefined);
+  useEffect(() => {
+    const project = editor.project;
+    if (!doc || !project) return;
+    const edited = opened.current?.key === doc.key && opened.current.project.effects !== project.effects;
+    if (!doc.keep && !edited) return;
+    const save = () => {
+      pendingSave.current = undefined;
+      const meta: ShowMeta = {
+        id: doc.id,
+        title: doc.title,
+        source: doc.source,
+        ...(doc.song ? { song: doc.song } : {}),
+        durationMs: project.frameCount * project.stepTimeMs,
+        effectCount: project.effects.length,
+        hasAudio: !!doc.audio,
+        createdAt: doc.createdAt,
+        savedAt: Date.now(),
+      };
+      const withAudio = doc.audio && !audioStored.current.has(doc.id) ? doc.audio : undefined;
+      saveShow(meta, { project, range, ...(placedDrops ? { drops: placedDrops } : {}) }, withAudio)
+        .then(() => {
+          audioStored.current.add(doc.id);
+          store('lastShow', doc.id);
+          setSaveState('saved');
+          refreshShows();
+        })
+        .catch(() => setSaveState('error'));
+    };
+    setSaveState('saving');
+    pendingSave.current = save;
+    const timer = window.setTimeout(save, 500);
+    return () => window.clearTimeout(timer);
+  }, [doc, editor.project, range, placedDrops, refreshShows]);
+
+  // Don't lose the last half second of work when the tab is hidden or closed.
+  useEffect(() => {
+    const flush = () => pendingSave.current?.();
+    const onHide = () => document.visibilityState === 'hidden' && flush();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, []);
+
+  // ---- Opening shows ------------------------------------------------------
+
+  const setUrlShow = (id: string | undefined) => {
+    const url = new URL(location.href);
+    url.search = '';
+    if (id) url.searchParams.set('show', id);
+    history.replaceState(null, '', url);
+  };
+
   const open = useCallback(
     async (
-      title: string,
-      source: Doc['source'],
+      next: Omit<Doc, 'key' | 'audio'>,
       files: LoadedFiles | { audio: Blob; blankMs: number } | { audio: Blob | undefined; project: Project; range: Range; drops?: number[] },
       token: number,
-      song?: SongInfo,
     ) => {
       const project = 'project' in files ? files.project : 'blankMs' in files ? blankProject(files.blankMs) : projectFromShow(readFseq(files.fseq));
       if (token !== loadToken.current) return;
+      pendingSave.current?.();
       const duration = project.frameCount * project.stepTimeMs;
+      const key = String(++docCounter);
+      opened.current = { key, project };
       editor.load(project);
-      setDoc({ key: String(++docCounter), title, audio: files.audio, source, ...(song ? { song } : {}) });
+      setDoc({ ...next, key, audio: files.audio });
       setRange('range' in files ? files.range : { startMs: 0, endMs: duration });
       setPlacedDrops('drops' in files ? files.drops : undefined);
+      setBuiltOn(undefined);
       setPeaks(undefined);
+      setSaveState('saved');
+      setTheater(false);
       playback.setSource(files.audio, duration);
       setLoading(undefined);
       setAnalysis({ status: files.audio ? 'pending' : 'none' });
@@ -220,63 +329,83 @@ export function App() {
       const token = ++loadToken.current;
       setError(undefined);
       playback.pause();
-      setLoading({ label: `Downloading “${show.title}” from Tesla's repo…`, progress: 0 });
-      const url = new URL(location.href);
-      url.searchParams.set('show', show.id);
-      url.searchParams.delete('car');
-      history.replaceState(null, '', url);
+      setLoading({ label: `Downloading “${show.title}” from Tesla’s repository…`, progress: 0 });
+      setUrlShow(show.id);
       // Single-car mode: multi-car shows play the first car's part.
       loadLibraryShow(show, 1, (p) => token === loadToken.current && setLoading((l) => l && { ...l, progress: p }))
-        .then((files) => open(show.title, { kind: 'library', id: show.id }, files, token))
+        .then((files) => open({ id: newShowId(), title: show.title, source: { kind: 'library', id: show.id }, createdAt: Date.now(), keep: false }, files, token))
         .catch((e: unknown) => {
           if (token !== loadToken.current) return;
           setLoading(undefined);
+          setUrlShow(undefined);
           setError(e instanceof Error ? e.message : String(e));
         });
     },
     [open, playback],
   );
 
-  // Open the default (or linked) example on first load.
+  const openSaved = useCallback(
+    async (id: string, quiet = false): Promise<boolean> => {
+      const token = ++loadToken.current;
+      setError(undefined);
+      playback.pause();
+      const saved = await loadShow(id);
+      if (token !== loadToken.current) return true;
+      if (!saved) {
+        if (!quiet) setError('That show is no longer saved in this browser.');
+        refreshShows();
+        return false;
+      }
+      setUrlShow(undefined);
+      audioStored.current.add(id);
+      const { meta } = saved;
+      await open(
+        { id, title: meta.title, source: meta.source, ...(meta.song ? { song: meta.song } : {}), createdAt: meta.createdAt, keep: true },
+        { audio: saved.audio, project: saved.project, range: saved.range, ...(saved.drops ? { drops: saved.drops } : {}) },
+        token,
+      );
+      store('lastShow', id);
+      return true;
+    },
+    [open, playback, refreshShows],
+  );
+
+  // On first load: a linked example, else the show that was open last time, else the start screen.
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const linked = new URLSearchParams(location.search).get('show');
-    const token = ++loadToken.current;
-    // Pick up the show that was open last time, unless the link asks for a different one.
-    void loadSession().then((saved) => {
-      if (token !== loadToken.current) return;
-      const sameShow = saved && (!linked || (saved.source.kind === 'library' && saved.source.id === linked));
-      if (!saved || !sameShow) return openLibrary(LIBRARY.find((s) => s.id === initialShowId())!);
-      void open(saved.title, saved.source, { audio: saved.audio, project: saved.project, range: saved.range, ...(saved.drops ? { drops: saved.drops } : {}) }, token, saved.song).then(() => {
-        if (saved.source.kind !== 'library') setToast({ message: `Picked up “${saved.title}” where you left off. It's saved in this browser as you work.` });
-      });
-    });
-  }, [openLibrary, open]);
-
-  // Autosave, shortly after each change.
-  useEffect(() => {
-    const project = editor.project;
-    if (!doc || !project) return;
-    const timer = window.setTimeout(() => {
-      void saveSession({ title: doc.title, source: doc.source, ...(doc.song ? { song: doc.song } : {}), ...(doc.audio ? { audio: doc.audio } : {}), project, range, ...(placedDrops ? { drops: placedDrops } : {}), savedAt: Date.now() }).catch(
-        () => {},
-      );
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [doc, editor.project, range, placedDrops]);
+    refreshShows();
+    const linked = LIBRARY.find((s) => s.id === new URLSearchParams(location.search).get('show'));
+    const last = stored('lastShow');
+    if (linked) {
+      openLibrary(linked);
+      setBooted(true);
+    } else if (last) void openSaved(last, true).then(() => setBooted(true));
+    else setBooted(true);
+  }, [openLibrary, openSaved, refreshShows]);
 
   // Loop: keep replaying the export range.
   useEffect(() => playback.setLoop(looping && range.endMs > range.startMs ? range : undefined), [playback, looping, range]);
 
-  function clearUrl() {
-    const url = new URL(location.href);
-    url.search = '';
-    history.replaceState(null, '', url);
-  }
+  const goHome = useCallback(() => {
+    pendingSave.current?.();
+    ++loadToken.current;
+    playback.pause();
+    playback.setSource(undefined, 0);
+    editor.close();
+    setDoc(undefined);
+    setLoading(undefined);
+    setAnalysis({ status: 'none' });
+    setPeaks(undefined);
+    setChecksOpen(false);
+    setTheater(false);
+    setUrlShow(undefined);
+    store('lastShow', undefined);
+    refreshShows();
+  }, [playback, editor, refreshShows]);
 
-  async function openFiles(list: FileList) {
+  async function openFiles(list: FileList | File[]) {
     const files = Array.from(list);
     const token = ++loadToken.current;
     setError(undefined);
@@ -292,10 +421,11 @@ export function App() {
           fseq: new Uint8Array(await fseq.arrayBuffer()),
           ...(audio ? { audio: new Blob([audio], { type: audioType(audio.name) }) } : {}),
         };
-      } else throw new Error('Choose a .fseq file (and optionally its music), or a .zip');
+      } else throw new Error('Choose a .fseq file (and its music, if you have it), or a .zip exported from here');
       const name = (zip ?? fseq)!.name;
-      clearUrl();
-      await open(name.replace(/\.(zip|fseq)$/i, ''), { kind: 'file', name }, loadedFiles, token);
+      setUrlShow(undefined);
+      await open({ id: newShowId(), title: name.replace(/\.(zip|fseq)$/i, '').replace(/_LightShow$/, '').replace(/_/g, ' '), source: { kind: 'file', name }, createdAt: Date.now(), keep: true }, loadedFiles, token);
+      if (!loadedFiles.audio) setToast({ message: 'Opened without music. To hear it and export for the car, open the .fseq together with its song file.', tone: 'warn' });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -309,16 +439,22 @@ export function App() {
     playback.pause();
     const audio = new Blob([file], { type: audioType(file.name) });
     const blankMs = await audioDurationMs(audio, file.name);
-    clearUrl();
-    await open(song?.title ?? file.name.replace(/\.[^.]+$/, ''), { kind: 'new', name: file.name }, { audio, blankMs }, token, song);
+    setUrlShow(undefined);
+    await open(
+      { id: newShowId(), title: song?.title ?? file.name.replace(/\.[^.]+$/, ''), source: { kind: 'new', name: file.name }, ...(song ? { song } : {}), createdAt: Date.now(), keep: true },
+      { audio, blankMs },
+      token,
+    );
     return { durationMs: blankMs, token };
   }
 
   async function newFromSong(file: File) {
     try {
+      setLoading({ label: `Reading “${file.name}”…` });
       const { durationMs, token } = await startFromSong(file);
       void matchSong(file.name, durationMs, token);
     } catch (e) {
+      setLoading(undefined);
       setError(e instanceof Error ? e.message : String(e));
     }
   }
@@ -358,7 +494,7 @@ export function App() {
 
   const findSong = useCallback(() => {
     playback.pause();
-    setModal('song');
+    setModal({ kind: 'song' });
   }, [playback]);
 
   // Drag and drop anywhere: a song starts a new show; a .fseq or .zip opens one.
@@ -382,11 +518,11 @@ export function App() {
       dragDepth.current = 0;
       setDropping(false);
       const files = Array.from(e.dataTransfer.files);
-      if (files.some((f) => /\.(fseq|zip)$/i.test(f.name))) void openFiles(e.dataTransfer.files);
+      if (files.some((f) => /\.(fseq|zip)$/i.test(f.name))) void openFiles(files);
       else {
         const song = files.find((f) => isAudioFile(f.name));
         if (song) void newFromSong(song);
-        else setError(`Couldn't use ${files[0]?.name ?? 'that'}: drop a song (MP3, WAV, M4A, FLAC, OGG) or a .fseq/.zip show`);
+        else if (files.length) setError(`“${files[0]!.name}” isn’t something we can open. Drop a song (MP3, WAV, M4A, FLAC, OGG) or a show (.fseq or .zip).`);
       }
     },
   };
@@ -395,6 +531,8 @@ export function App() {
     setVehicle(v);
     store('vehicle', v.id);
   }
+
+  // ---- Editing ------------------------------------------------------------
 
   const selectedEffects = useCallback(
     () => editor.project?.effects.filter((e) => editor.selection.has(e.id)) ?? [],
@@ -405,6 +543,23 @@ export function App() {
     const copies = mirrored(selectedEffects());
     if (copies.length) editor.place(copies, false);
   }, [editor, selectedEffects]);
+
+  const song = analysis.status === 'ready' ? analysis.analysis : undefined;
+
+  /** Copies the selection `count` more times: every so many beats, or back to back. */
+  const repeatSelection = useCallback(
+    (count: number, every: number | 'span') => {
+      const sel = selectedEffects();
+      if (!sel.length) return;
+      const from = Math.min(...sel.map((fx) => fx.startMs));
+      const span = Math.max(...sel.map((fx) => fx.endMs)) - from;
+      const offsets = every === 'span' || !song?.beats.length ? Array.from({ length: count }, (_, i) => (i + 1) * span) : beatOffsets(song.beats, from, every, count);
+      const copies = repeated(sel, offsets, durationMs);
+      // One more (the R key) leaves the new copy selected, so pressing again continues the run.
+      if (copies.length) editor.place(count === 1 ? copies : [...sel, ...copies]);
+    },
+    [editor, selectedEffects, song, durationMs],
+  );
 
   // The analysis with the sections shows are built on, for the timeline and the panel.
   const planned = useMemo<AnalysisState>(
@@ -418,9 +573,9 @@ export function App() {
 
   /** Replaces the effects in the export range with a generated show (one undo step). */
   const generate = useCallback(
-    (options: GenerateOptions) => {
+    (options: GenerateOptions, first = false) => {
       const project = editor.project;
-      if (!project || analysis.status !== 'ready') return;
+      if (!project || !doc || analysis.status !== 'ready') return;
       const { startMs, endMs } = range;
       const generated = generateShow(analysis.analysis, vehicle, project, { ...options, startMs, endMs, ...(placedDrops ? { drops: placedDrops } : {}) });
       // Keep what's outside the range, trimming effects that cross its edges.
@@ -433,10 +588,21 @@ export function App() {
       });
       editor.setEffects([...kept, ...generated].sort((a, b) => a.startMs - b.startMs), true);
       editor.select([]);
+      setBuiltOn({ key: doc.key, drops: drops.join(',') });
       playback.seek(startMs);
-      setToast({ message: `Generated ${generated.length.toLocaleString()} effects for ${vehicle.name}. Press play to watch; ${MOD_KEY} Z undoes it.` });
+      if (first) {
+        // The moment it comes alive: play it straight away.
+        playback.play();
+        setToast({
+          tone: 'good',
+          message: `Your show is ready: ${generated.length.toLocaleString()} effects for the ${vehicle.name.replace(/ \d{4}.*/, '')}. Tweak anything, try another variation, or take it to the car.`,
+          action: { label: 'Export', onSelect: () => setModal({ kind: 'export' }) },
+        });
+      } else {
+        setToast({ message: `Generated ${generated.length.toLocaleString()} effects for the ${vehicle.name.replace(/ \d{4}.*/, '')}. Press play to watch; ${MOD_KEY} Z brings the old version back.` });
+      }
     },
-    [editor, analysis, range, vehicle, playback, placedDrops],
+    [editor, doc, analysis, range, vehicle, playback, placedDrops, drops],
   );
 
   const changeSelected = useCallback(
@@ -451,13 +617,27 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (modal || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) return;
+      if (modal || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName) || target.isContentEditable) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'k') {
         e.preventDefault();
         findSong();
-      } else if (e.code === 'Space') {
+        return;
+      }
+      if (mod && key === 's') {
+        // Nothing to do: it's saved as you work. Say so instead of the browser's "save page" dialog.
+        e.preventDefault();
+        if (doc) setToast({ tone: 'good', message: doc.keep || editor.canUndo ? 'Already saved. Your shows are kept in this browser as you work.' : 'Tesla’s example isn’t changed yet. Your edits will be saved as your own copy.' });
+        return;
+      }
+      if (!doc || !show) return;
+      // Buttons keep the keyboard focus after a click; Space and Enter belong to them.
+      const onControl = /^(BUTTON|A)$/.test(target.tagName) && target.matches(':focus-visible');
+      if (mod && key === 'e') {
+        e.preventDefault();
+        setModal({ kind: 'export' });
+      } else if (e.code === 'Space' && !onControl) {
         e.preventDefault();
         playback.toggle();
       } else if (e.code === 'Home') playback.seek(0);
@@ -468,8 +648,7 @@ export function App() {
         e.preventDefault();
         const sel = selectedEffects();
         if (key === 'arrowleft' || key === 'arrowright') {
-          const a = analysis.status === 'ready' ? analysis.analysis : undefined;
-          const step = (e.shiftKey && a?.bpm ? 60000 / a.bpm : (show?.stepTimeMs ?? 20)) * (key === 'arrowright' ? 1 : -1);
+          const step = (e.shiftKey && song?.bpm ? 60000 / song.bpm : show.stepTimeMs) * (key === 'arrowright' ? 1 : -1);
           const lo = Math.min(...sel.map((fx) => fx.startMs));
           const hi = Math.max(...sel.map((fx) => fx.endMs));
           const by = Math.max(-lo, Math.min(durationMs - hi, step));
@@ -478,21 +657,19 @@ export function App() {
           const lanes = buildRows(vehicle).flatMap((r) => (r.type === 'closure' ? [r.id] : r.type === 'light' && r.editable ? [r.ids[0]!] : []));
           const dir = key === 'arrowdown' ? 1 : -1;
           const moved = sel.map((fx) => {
-            const target = lanes[lanes.indexOf(fx.channel) + dir];
-            return target && effectFamily(target) === effectFamily(fx.channel) ? { ...fx, channel: target } : fx;
+            const to = lanes[lanes.indexOf(fx.channel) + dir];
+            return to && effectFamily(to) === effectFamily(fx.channel) ? { ...fx, channel: to } : fx;
           });
           if (moved.some((fx, i) => fx.channel !== sel[i]!.channel)) editor.place(moved);
         }
       } else if ((key === 'arrowleft' || key === 'arrowright') && !mod) {
         // By beat (bar with Shift) when the song is analyzed, else by ¼ s (1 s).
         e.preventDefault();
-        const a = analysis.status === 'ready' ? analysis.analysis : undefined;
-        const grid = e.shiftKey ? a?.downbeats : a?.beats;
+        const grid = e.shiftKey ? song?.downbeats : song?.beats;
         playback.seek(stepTime(playback.timeMs(), key === 'arrowright' ? 1 : -1, grid, e.shiftKey ? 1000 : 250, durationMs));
-      } else if ((key === ',' || key === '.') && !mod && show) {
+      } else if ((key === ',' || key === '.') && !mod) {
         playback.seek(stepFrame(playback.timeMs(), key === '.' ? 1 : -1, show.stepTimeMs, durationMs));
-      }
-      else if (mod && key === 'z') {
+      } else if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) editor.redo();
         else editor.undo();
@@ -522,10 +699,19 @@ export function App() {
       } else if (key === 'delete' || key === 'backspace') {
         e.preventDefault();
         editor.remove(editor.selection);
-      } else if (key === 'escape') editor.select([]);
-      else if (key === 'm' && !mod) mirrorSelection();
-      else if (key === 'l' && !mod) setLooping((l) => !l);
-      else if (!mod && EFFECT_HOTKEYS[key]) {
+      } else if (key === 'escape') {
+        if (theater) setTheater(false);
+        else editor.select([]);
+      } else if (mod) return;
+      else if (key === 'm') mirrorSelection();
+      else if (key === 'l') setLooping((l) => !l);
+      else if (key === 't') setTheater((t) => !t);
+      else if (key === 'g') setGenerateSignal((n) => n + 1);
+      else if (key === 'r' && editor.selection.size) repeatSelection(1, song?.beats.length ? 1 : 'span');
+      else if (key === '=' || key === '+') zoomRef.current?.(1.5);
+      else if (key === '-') zoomRef.current?.(1 / 1.5);
+      else if (key === '0') zoomRef.current?.('fit');
+      else if (EFFECT_HOTKEYS[key]) {
         // Like xLights: the hotkey changes the selected effects (F is Stop on doors) and sets the brush.
         const kind = EFFECT_HOTKEYS[key]!;
         const kindFor = (fx: Effect): EffectKind | undefined => {
@@ -543,7 +729,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playback, modal, editor, selectedEffects, mirrorSelection, findSong, analysis, durationMs, show, vehicle]);
+  }, [playback, modal, editor, doc, selectedEffects, mirrorSelection, repeatSelection, findSong, song, durationMs, show, vehicle, theater]);
 
   const timeRef = useRef<HTMLSpanElement>(null);
   useEffect(
@@ -564,11 +750,13 @@ export function App() {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing');
       setSplit((s) => {
         store('split', String(s));
         return s;
       });
     };
+    document.body.classList.add('resizing');
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     e.preventDefault();
@@ -580,12 +768,40 @@ export function App() {
   }
 
   const errors = issues.filter((i) => i.severity === 'error').length;
+  const warnings = issues.length - errors;
   const closeModal = useCallback(() => setModal(undefined), []);
   const closeToast = useCallback(() => setToast(undefined), []);
-  const libraryId = doc?.source.kind === 'library' ? doc.source.id : undefined;
+  const libraryId = doc?.source.kind === 'library' && !doc.keep && !editor.canUndo ? doc.source.id : undefined;
+  const otherShows = shows.filter((s) => s.id !== doc?.id).slice(0, 5);
+  const inShows = !!doc && shows.some((s) => s.id === doc.id);
+  const quickStart = !!doc && !!doc.audio && !!editor.project && editor.project.effects.length === 0 && byHand !== doc.key && !editor.canUndo;
+
+  async function removeShow(target: ShowMeta | undefined) {
+    const id = target?.id ?? doc?.id;
+    if (!id) return;
+    const title = target?.title ?? doc?.title ?? 'the show';
+    if (id === doc?.id) {
+      pendingSave.current = undefined;
+      goHome();
+    }
+    await deleteShow(id).catch(() => {});
+    audioStored.current.delete(id);
+    refreshShows();
+    setToast({ message: `Deleted “${title}”.` });
+  }
+
+  function rename(target: ShowMeta | undefined, title: string) {
+    if (!target || target.id === doc?.id) setDoc((d) => d && { ...d, title, keep: true });
+    else void renameShow(target, title).then(refreshShows);
+  }
+
+  const showHelp = () => setModal({ kind: 'help' });
+  const showAbout = () => setModal({ kind: 'about' });
 
   return (
-    <div className="app" {...dropHandlers}>
+    <div className={`app${home ? ' at-home' : ''}`} {...dropHandlers}>
+      <Tooltips />
+      {!home && <p className="narrow-note">Lightshow Studio's editor is made for a computer screen. On a phone, turn it sideways or come back on a laptop.</p>}
       {dropping && (
         <div className="drop-overlay">
           <div className="drop-card">
@@ -597,69 +813,80 @@ export function App() {
       )}
       <header className="topbar">
         <div className="tb-left">
-          <span className="brand" title="Lightshow Studio">
+          <button className="brand" onClick={goHome} disabled={home} data-tip={home ? undefined : 'All your shows'} aria-label="Lightshow Studio: all your shows">
             <span className="brand-mark" />
             <span className="brand-name">Lightshow Studio</span>
-          </span>
-          <Menu
-            className="file-menu"
-            title="Open, create or switch shows"
-            label={
-              doc?.song ? (
-                <SongBadge song={doc.song} />
-              ) : (
-                <>
-                  <Library size={15} />
-                  <span className="truncate">{doc?.title ?? (loading || !started.current ? 'Loading…' : 'No show open')}</span>
-                </>
-              )
-            }
-            sections={[
-              {
-                items: [
+          </button>
+          {!home && (
+            <>
+              <Menu
+                className="file-menu"
+                tip="This show: new, open, rename"
+                label={
+                  doc?.song ? (
+                    <SongBadge song={doc.song} title={doc.title} />
+                  ) : (
+                    <>
+                      <Library size={15} />
+                      <span className="truncate">{doc?.title ?? 'Loading…'}</span>
+                    </>
+                  )
+                }
+                sections={[
                   {
-                    id: 'find',
-                    label: (
-                      <span className="menu-label-row">
-                        Find a song… <kbd>{MOD_KEY} K</kbd>
-                      </span>
-                    ),
-                    hint: 'Search by name, preview, add your copy',
-                    icon: <Search size={15} />,
-                    onSelect: findSong,
+                    items: [
+                      { id: 'find', label: 'New show from a song…', hint: 'Search by name, or use a file you have', icon: <Search size={15} />, keys: `${MOD_KEY} K`, onSelect: findSong },
+                      { id: 'open', label: 'Open a show file…', hint: '.fseq with its music, or a .zip', icon: <FolderOpen size={15} />, onSelect: () => openInput.current?.click() },
+                      { id: 'home', label: 'All your shows', icon: <HomeIcon size={15} />, onSelect: goHome },
+                    ],
                   },
-                  { id: 'new', label: 'New show from a song…', hint: 'MP3, WAV, M4A, FLAC or OGG · or drop it anywhere', icon: <FilePlus2 size={15} />, onSelect: () => songInput.current?.click() },
-                  { id: 'open', label: 'Open a show file…', hint: '.fseq (plus its music) or .zip', icon: <FolderOpen size={15} />, onSelect: () => openInput.current?.click() },
-                ],
-              },
-              {
-                label: 'Tesla example shows',
-                items: LIBRARY.map((s) => ({ id: s.id, label: s.title, hint: s.blurb, checked: s.id === libraryId, onSelect: () => openLibrary(s) })),
-              },
-            ]}
-          />
-          <input
-            ref={songInput}
-            type="file"
-            accept={`${AUDIO_ACCEPT},audio/*`}
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void newFromSong(f);
-              e.target.value = '';
-            }}
-          />
-          <input
-            ref={openInput}
-            type="file"
-            multiple
-            accept={`.fseq,.zip,${AUDIO_ACCEPT}`}
-            hidden
-            onChange={(e) => {
-              if (e.target.files?.length) void openFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
+                  {
+                    label: 'This show',
+                    items: doc
+                      ? [
+                          { id: 'rename', label: 'Rename…', icon: <Pencil size={15} />, onSelect: () => setModal({ kind: 'rename' }) },
+                          {
+                            id: 'duplicate',
+                            label: 'Duplicate',
+                            icon: <Copy size={15} />,
+                            disabled: !inShows,
+                            onSelect: () =>
+                              void duplicateShow(doc.id).then((copy) => {
+                                refreshShows();
+                                if (copy) setToast({ message: `Made “${copy.title}”.`, action: { label: 'Open it', onSelect: () => void openSaved(copy.id) } });
+                              }),
+                          },
+                          { id: 'delete', label: 'Delete…', icon: <Trash2 size={15} />, danger: true, disabled: !inShows, onSelect: () => setModal({ kind: 'delete' }) },
+                        ]
+                      : [],
+                  },
+                  {
+                    label: 'Recent shows',
+                    items: otherShows.map((s) => ({ id: s.id, label: s.title, hint: s.song?.artist, icon: <Music size={15} />, onSelect: () => void openSaved(s.id) })),
+                  },
+                  {
+                    label: 'Tesla’s example shows',
+                    items: LIBRARY.map((s) => ({ id: s.id, label: s.title, hint: s.blurb, checked: s.id === libraryId, onSelect: () => openLibrary(s) })),
+                  },
+                ]}
+              />
+              {doc && (
+                <span
+                  className={`save-state ${saveState}`}
+                  data-tip={
+                    saveState === 'error'
+                      ? 'Couldn’t save in this browser (storage may be full or blocked). Export the show to keep it.'
+                      : inShows || saveState === 'saving'
+                        ? 'Saved in this browser as you work'
+                        : 'One of Tesla’s examples. If you change it, your version is saved under your shows.'
+                  }
+                >
+                  {saveState === 'error' ? <TriangleAlert size={13} /> : inShows ? <Check size={13} /> : null}
+                  <span>{saveState === 'error' ? 'Not saved' : saveState === 'saving' ? 'Saving…' : inShows ? 'Saved' : 'Example'}</span>
+                </span>
+              )}
+            </>
+          )}
           <div className="car-chip" role="group" aria-label="Car and paint">
             <PaintPicker
               compact
@@ -674,76 +901,85 @@ export function App() {
             />
             <Menu
               className="car-menu"
-              title={`Car: ${vehicle.name}`}
+              tip="Your car: the preview, the rows and the checks follow it"
               label={<span className="truncate">{shortVehicleName(vehicle.name)}</span>}
               sections={[
                 ...vehiclesByModel().map((m) => ({
                   label: m.name,
                   items: m.variants.map((v) => ({ id: v.id, label: v.variant, hint: v.hint, checked: v.id === vehicle.id, onSelect: () => chooseVehicle(v) })),
                 })),
-                { items: [{ id: 'vin', label: 'Look up by VIN…', hint: 'Find your exact version', icon: <Search size={15} />, onSelect: () => setModal('vin') }] },
+                { items: [{ id: 'vin', label: 'Look up by VIN…', hint: 'Find your exact version', icon: <Search size={15} />, onSelect: () => setModal({ kind: 'vin' }) }] },
               ]}
             />
           </div>
-          <div className="segmented" role="group" aria-label="Layout">
-            <button className={layout === 'side' ? 'on' : ''} onClick={() => chooseLayout('side')} title="Side by side">
-              <Columns2 size={15} />
-            </button>
-            <button className={layout === 'stack' ? 'on' : ''} onClick={() => chooseLayout('stack')} title="Top and bottom">
-              <Rows2 size={15} />
-            </button>
-          </div>
+          {!home && !narrow && (
+            <div className="segmented" role="group" aria-label="Layout">
+              <button className={layout === 'side' ? 'on' : ''} onClick={() => chooseLayout('side')} aria-label="Side by side" aria-pressed={layout === 'side'} data-tip="Car beside the timeline">
+                <Columns2 size={15} />
+              </button>
+              <button className={layout === 'stack' ? 'on' : ''} onClick={() => chooseLayout('stack')} aria-label="Top and bottom" aria-pressed={layout === 'stack'} data-tip="Car above the timeline">
+                <Rows2 size={15} />
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="tb-center transport">
-          <button className="round" onClick={() => playback.seek(0)} title="Back to start (Home)" aria-label="Back to start">
-            <SkipBack size={16} />
-          </button>
-          <button className="round play" onClick={() => playback.toggle()} disabled={!show} title="Play / pause (Space)" aria-label={playing ? 'Pause' : 'Play'}>
-            {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
-          </button>
-          <span className="time">
-            <span ref={timeRef}>0:00.0</span>
-            <span className="time-total"> / {formatTime(durationMs)}</span>
-          </span>
-          <button
-            className={`round${looping ? ' on' : ''}`}
-            onClick={() => setLooping((l) => !l)}
-            aria-pressed={looping}
-            title={looping ? 'Looping the export range (L)' : 'Loop the export range (L)'}
-            aria-label="Loop the export range"
-          >
-            <Repeat size={15} />
-          </button>
-          <button
-            className={`round speed${rate !== 1 ? ' on' : ''}`}
-            onClick={() => playback.setRate(rate === 1 ? 0.5 : rate === 0.5 ? 0.25 : 1)}
-            title="Playback speed: full, half or quarter, for checking timing"
-            aria-label={`Playback speed ${rate}×`}
-          >
-            {rate === 1 ? '1×' : rate === 0.5 ? '½×' : '¼×'}
-          </button>
-          <button className={`round${muted ? ' on' : ''}`} onClick={() => playback.setMuted(!muted)} aria-pressed={muted} title={muted ? 'Unmute' : 'Mute'} aria-label="Mute">
-            {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          </button>
-          <Shortcuts hasBeats={analysis.status === 'ready' && analysis.analysis.beats.length > 0} />
-        </div>
+        {!home && (
+          <div className="tb-center transport">
+            <button className="round" onClick={() => playback.seek(0)} data-tip="Back to the start (Home)" aria-label="Back to the start">
+              <SkipBack size={16} />
+            </button>
+            <button className="round play" onClick={() => playback.toggle()} disabled={!show} data-tip={playing ? 'Pause (Space)' : 'Play (Space)'} aria-label={playing ? 'Pause' : 'Play'}>
+              {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+            </button>
+            <span className="time">
+              <span ref={timeRef}>0:00.0</span>
+              <span className="time-total"> / {formatTime(durationMs)}</span>
+            </span>
+            <button
+              className={`round${looping ? ' on' : ''}`}
+              onClick={() => setLooping((l) => !l)}
+              aria-pressed={looping}
+              data-tip={looping ? 'Looping the export range (L)' : 'Loop the export range (L)'}
+              aria-label="Loop the export range"
+            >
+              <Repeat size={15} />
+            </button>
+            <button
+              className={`round speed${rate !== 1 ? ' on' : ''}`}
+              onClick={() => playback.setRate(rate === 1 ? 0.5 : rate === 0.5 ? 0.25 : 1)}
+              data-tip="Speed: full, half or quarter, for checking timing"
+              aria-label={`Playback speed ${rate}×`}
+            >
+              {rate === 1 ? '1×' : rate === 0.5 ? '½×' : '¼×'}
+            </button>
+            <button className={`round${muted ? ' on' : ''}`} onClick={() => playback.setMuted(!muted)} aria-pressed={muted} data-tip={muted ? 'Unmute' : 'Mute'} aria-label="Mute">
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+            <Shortcuts hasBeats={!!song?.beats.length} openSignal={shortcutsSignal} />
+          </div>
+        )}
 
         <div className="tb-right">
-          {show && (
-            <div className="checks">
+          {show && doc && (
+            <div className="checks" ref={checksRef}>
               <button
                 className={`chip ${errors ? 'bad' : issues.length ? 'warn' : 'good'}`}
                 onClick={() => setChecksOpen((o) => !o)}
-                title="Checks against Tesla's rules"
+                aria-expanded={checksOpen}
+                data-tip={checksOpen ? undefined : errors ? 'Problems that will stop the car from playing this' : issues.length ? 'Things to check before you export' : 'Passes Tesla’s rules'}
               >
                 {errors || issues.length ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
-                {errors ? `${errors}` : issues.length ? `${issues.length}` : 'OK'}
+                {errors ? `${errors}` : issues.length ? `${issues.length}` : 'Ready'}
               </button>
               {checksOpen && (
                 <div className="popover" role="dialog" aria-label="Show checks">
-                  <p className="popover-title">Checks against Tesla's rules</p>
-                  {issues.length === 0 && <p className="muted">No problems on the {vehicle.name.replace(/ \d{4}.*/, '')}.</p>}
+                  <p className="popover-title">Checked against Tesla’s rules</p>
+                  {issues.length === 0 && (
+                    <p className="checks-ok">
+                      <CircleCheck size={16} /> Nothing to fix on the {vehicle.name.replace(/ \d{4}.*/, '')}.
+                    </p>
+                  )}
                   <IssueList issues={issues} onSeek={(t) => playback.seek(t)} />
                   {otherIssues.length > 0 && (
                     <details className="other-issues">
@@ -757,26 +993,79 @@ export function App() {
               )}
             </div>
           )}
-          <button className="primary export" onClick={() => setModal('export')} disabled={!show}>
-            <Download size={15} /> Export
-          </button>
-          <button className="icon-only" onClick={() => setModal('help')} title="How to put a show on your Tesla" aria-label="USB drive instructions">
-            <CircleHelp size={17} />
-          </button>
+          {!home && (
+            <button className="primary export" onClick={() => setModal({ kind: 'export' })} disabled={!show} data-tip={`Download for the car (${MOD_KEY} E)`}>
+              <Download size={15} /> Export
+            </button>
+          )}
+          <Menu
+            className="help-menu"
+            plain
+            align="right"
+            ariaLabel="Help"
+            tip="Help"
+            label={<CircleHelp size={17} />}
+            sections={[
+              {
+                items: [
+                  { id: 'usb', label: 'Getting a show into the car', hint: 'USB drive, folder names, Toybox', icon: <Usb size={15} />, onSelect: showHelp },
+                  ...(home ? [] : [{ id: 'keys', label: 'Keyboard shortcuts', icon: <Keyboard size={15} />, keys: '?', onSelect: () => setShortcutsSignal((n) => n + 1) }]),
+                  { id: 'about', label: 'About and credits', icon: <Info size={15} />, onSelect: showAbout },
+                  { id: 'report', label: 'Report a problem', hint: 'Opens GitHub', icon: <LifeBuoy size={15} />, onSelect: () => window.open(REPO_ISSUES, '_blank', 'noopener') },
+                ],
+              },
+            ]}
+          />
         </div>
       </header>
 
       <div
         ref={panes}
-        className={`panes ${layout}`}
-        style={{ gridTemplate: layout === 'side' ? `1fr / ${split}fr 5px ${1 - split}fr` : `${split}fr 5px ${1 - split}fr / minmax(0, 1fr)` }}
+        className={`panes ${layout}${theater && !home ? ' theater' : ''}`}
+        style={
+          theater && !home
+            ? undefined
+            : { gridTemplate: layout === 'side' ? `1fr / ${split}fr 5px ${1 - split}fr` : `${split}fr 5px ${1 - split}fr / minmax(0, 1fr)` }
+        }
       >
         <section className="pane car-pane">
-          <CarView sim={sim} vehicle={vehicle} playback={playback} look={look} onScene={setCarScene} />
+          <CarView
+            sim={home ? demoSim : sim}
+            vehicle={vehicle}
+            playback={home ? demoPlayback : playback}
+            look={look}
+            onScene={setCarScene}
+            demo={home}
+            {...(home ? {} : { theater, onTheater: setTheater })}
+          />
         </section>
-        <div className="splitter" onPointerDown={startDrag} role="separator" aria-orientation={layout === 'side' ? 'vertical' : 'horizontal'} />
-        <section className="pane composer">
-          {show && sim && doc ? (
+        <div
+          className="splitter"
+          onPointerDown={startDrag}
+          onDoubleClick={() => {
+            setSplit(0.38);
+            store('split', '0.38');
+          }}
+          role="separator"
+          aria-orientation={layout === 'side' ? 'vertical' : 'horizontal'}
+          data-tip="Drag to resize · double-click to reset"
+        />
+        <section className={`pane ${home ? 'home-pane' : 'composer'}`}>
+          {home ? (
+            <Home
+              shows={shows}
+              onFind={findSong}
+              onSongFile={() => songInput.current?.click()}
+              onShowFile={() => openInput.current?.click()}
+              onOpen={(s) => void openSaved(s.id)}
+              onRename={(s) => setModal({ kind: 'rename', show: s })}
+              onDuplicate={(s) => void duplicateShow(s.id).then(refreshShows)}
+              onDelete={(s) => setModal({ kind: 'delete', show: s })}
+              onExample={openLibrary}
+              onUsbHelp={showHelp}
+              onAbout={showAbout}
+            />
+          ) : show && sim && doc ? (
             <>
               <ComposerBar
                 editor={editor}
@@ -791,14 +1080,17 @@ export function App() {
                     }
                     hasEffects={editor.project?.effects.some((e) => e.endMs > range.startMs && e.startMs < range.endMs) ?? false}
                     onGenerate={generate}
-                    openSignal={generateSignal}
+                    openSignal={quickStart ? 0 : generateSignal}
                     drops={drops}
                     dropsPlaced={placedDrops !== undefined}
                     onDropsChange={setPlacedDrops}
                     playheadMs={() => playback.timeMs()}
                     onSeek={(t) => playback.seek(t)}
+                    builtOn={builtOn?.key === doc.key ? builtOn.drops : undefined}
                   />
                 }
+                hasBeats={!!song?.beats.length}
+                onRepeat={repeatSelection}
                 onMirror={mirrorSelection}
                 onDelete={() => editor.remove(editor.selection)}
                 onChangeSelected={changeSelected}
@@ -820,23 +1112,21 @@ export function App() {
                 analysis={planned.status === 'ready' ? planned.analysis : undefined}
                 {...(analysis.status === 'ready' ? { drops, onDropsChange: setPlacedDrops } : {})}
               />
-              {editor.project && editor.project.effects.length === 0 && doc.audio && (
-                <div className="composer-empty">
-                  <Sparkles size={22} className="composer-empty-icon" />
-                  <p className="composer-empty-title">This show is empty</p>
-                  <p className="muted">Let the music write a first version, then make it yours. Or draw effects on the rows yourself.</p>
-                  <button className="primary" onClick={() => setGenerateSignal((n) => n + 1)}>
-                    <Sparkles size={15} /> Auto-generate from the song
-                  </button>
+              {quickStart && (
+                <div className="quickstart-scrim">
+                  <QuickStart
+                    title={doc.song?.title ?? doc.title}
+                    state={analysis}
+                    vehicle={vehicle}
+                    onVehicle={(id) => chooseVehicle(VEHICLES_BY_ID.get(id)!)}
+                    onGenerate={(o) => generate(o, true)}
+                    onDismiss={() => setByHand(doc.key)}
+                  />
                 </div>
               )}
             </>
           ) : (
-            !loading && started.current ? (
-              <StartState onFind={findSong} onOpen={() => openInput.current?.click()} />
-            ) : (
-              <p className="pane-message">{error ? '' : 'Loading…'}</p>
-            )
+            <p className="pane-message">{error || booted ? '' : 'Loading…'}</p>
           )}
         </section>
 
@@ -845,22 +1135,58 @@ export function App() {
             {loading && (
               <div className="overlay-card">
                 <p>{loading.label}</p>
-                <div className="progress">
+                <div className={`progress${loading.progress === undefined ? ' indeterminate' : ''}`}>
                   <div style={{ width: `${Math.round((loading.progress ?? 0) * 100)}%` }} />
                 </div>
+                <button
+                  className="link quiet"
+                  onClick={() => {
+                    ++loadToken.current;
+                    setLoading(undefined);
+                    if (!doc) setUrlShow(undefined);
+                  }}
+                >
+                  Cancel
+                </button>
               </div>
             )}
             {error && (
-              <div className="overlay-card error">
-                <p>Couldn't open this show: {error}</p>
-                <button onClick={() => setError(undefined)}>Dismiss</button>
+              <div className="overlay-card error" role="alert">
+                <p className="overlay-title">
+                  <TriangleAlert size={16} /> That didn’t open
+                </p>
+                <p>{error}</p>
+                <button onClick={() => setError(undefined)}>OK</button>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {modal === 'vin' && (
+      <input
+        ref={songInput}
+        type="file"
+        accept={`${AUDIO_ACCEPT},audio/*`}
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void newFromSong(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={openInput}
+        type="file"
+        multiple
+        accept={`.fseq,.zip,${AUDIO_ACCEPT}`}
+        hidden
+        onChange={(e) => {
+          if (e.target.files?.length) void openFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {modal?.kind === 'vin' && (
         <VinDialog
           onClose={closeModal}
           onPick={(v) => {
@@ -869,22 +1195,56 @@ export function App() {
           }}
         />
       )}
-      {modal === 'help' && <UsbHelpDialog onClose={closeModal} />}
-      {modal === 'song' && <SongSearchDialog onFile={newFromSearch} onClose={closeModal} />}
+      {modal?.kind === 'help' && <UsbHelpDialog onClose={closeModal} />}
+      {modal?.kind === 'about' && <AboutDialog version={__APP_VERSION__} onClose={closeModal} />}
+      {modal?.kind === 'song' && <SongSearchDialog onFile={newFromSearch} onClose={closeModal} />}
+      {modal?.kind === 'rename' && (
+        <RenameDialog
+          name={modal.show?.title ?? doc?.title ?? ''}
+          onClose={closeModal}
+          onRename={(title) => {
+            rename(modal.show, title);
+            closeModal();
+          }}
+        />
+      )}
+      {modal?.kind === 'delete' && (
+        <ConfirmDialog
+          title="Delete this show?"
+          message={
+            <>
+              “{modal.show?.title ?? doc?.title}” and its music will be removed from this browser. This can’t be undone. Shows you’ve already exported aren’t affected.
+            </>
+          }
+          confirm="Delete"
+          danger
+          onClose={closeModal}
+          onConfirm={() => {
+            void removeShow(modal.show);
+            closeModal();
+          }}
+        />
+      )}
       {toast && <Toast key={toast.message} {...toast} onClose={closeToast} />}
-      {modal === 'export' && doc && show && (
+      {modal?.kind === 'export' && doc && show && (
         <ExportDialog
-          defaultName={showFileName(doc.song?.title ?? doc.title)}
+          defaultName={showFileName(doc.title).replace(/_/g, ' ')}
+          fileName={showFileName}
           startMs={range.startMs}
           endMs={range.endMs}
           durationMs={durationMs}
           errors={errors}
+          warnings={warnings}
           hasAudio={!!doc.audio}
           format={formatTime}
           onUsb={(name) => exportUsbZip(name, show, doc.audio, range)}
           onFseq={(name) => exportFseq(name, show, range)}
           onResetRange={() => setRange({ startMs: 0, endMs: durationMs })}
-          onHelp={() => setModal('help')}
+          onReview={() => {
+            closeModal();
+            setChecksOpen(true);
+          }}
+          onHelp={showHelp}
           onClose={closeModal}
         />
       )}

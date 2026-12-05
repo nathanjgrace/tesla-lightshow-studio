@@ -4,7 +4,15 @@ A web app for creating custom Tesla light shows: one click to auto-generate a sh
 
 > **Try it:** <https://nathanjgrace.github.io/tesla-lightshow-studio/>
 >
-> **Status:** early development. The app opens in an editor with a 3D preview of your exact Tesla and a timeline composer. Create a show from any song, or open Tesla's examples or any `.fseq`, edit every light and door effect, and export a USB-ready zip. See [docs/DESIGN.md](docs/DESIGN.md) for the plan.
+> **Status:** release candidate (0.9). See [docs/DESIGN.md](docs/DESIGN.md) for the plan.
+
+## What it does
+
+- **A show in minutes.** Search for a song (or drop in a file you have), pick your car and a style, and the show is choreographed to the music: lights on the beat, doors on the drop.
+- **Watch it on your car.** A 3D preview of each model and version, in its factory paint, that behaves like the real car: ramp times, door travel, lights that share a lamp.
+- **Change anything.** A timeline with every light, window and door. Draw, move, resize, mirror, repeat along the beat; move the drop and regenerate; undo everything.
+- **Take it to the car.** One download with the `.fseq` and music, checked against Tesla's rules, with the USB steps next to it.
+- **Yours.** Shows are saved in your browser, music included. No account, nothing uploaded, no paywall. Open any existing `.fseq` and keep editing it.
 
 ## Running it on your own computer
 
@@ -43,8 +51,8 @@ src/core/      The engine: channel map, file format, validator, vehicle profiles
                light/closure simulation. No UI; fully tested.
 src/library/   Catalog of Tesla's example shows, loaded from Tesla's GitHub repo.
 src/app/       The editor UI (React): 3D car (three.js), composer timeline, playback.
-docs/       Design doc and research notes.
-scripts/    Helper scripts.
+docs/          Design doc, competitor notes and format research.
+scripts/       Helper scripts.
 ```
 
 ## License

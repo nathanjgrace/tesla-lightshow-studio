@@ -240,6 +240,8 @@ export function Composer(props: Props) {
     let createPreview: { row: number; a: number; b: number } | undefined;
     /** Shown beside the pointer while dragging effects: where they'll land. */
     let dragLabel: { x: number; y: number; text: string } | undefined;
+    /** Where the pointer rests over the timeline: a faint line and its time in the ruler. */
+    let hoverX: number | undefined;
 
     const d = () => data.current;
     const durationMs = () => d().show.frameCount * d().show.stepTimeMs;
@@ -623,6 +625,19 @@ export function Composer(props: Props) {
         ctx.fillText('DROP', dx + 14, foot - 4.5);
       }
 
+      if (hoverX !== undefined && !drag && hoverX >= LABEL_W) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(Math.round(hoverX), 0, 1, height);
+        const label = formatTime(Math.max(0, Math.min(durationMs(), msOf(hoverX))));
+        ctx.font = '600 10.5px Inter, system-ui, sans-serif';
+        const w = ctx.measureText(label).width + 10;
+        const lx = Math.min(width - w - 2, hoverX + 5);
+        ctx.fillStyle = 'rgba(38, 43, 51, 0.95)';
+        roundRect(ctx, lx, 3, w, 16, 4);
+        ctx.fill();
+        ctx.fillStyle = '#e8eaed';
+        ctx.fillText(label, lx + 5, 14.5);
+      }
       const x = xOf(playheadMs);
       if (x >= LABEL_W && x <= width) {
         ctx.fillStyle = C.playhead;
@@ -890,7 +905,19 @@ export function Composer(props: Props) {
               : h.zone === 'empty'
                 ? 'crosshair'
                 : 'default';
-        cv.title = h.zone === 'drop' ? 'Drop: drag to move it, right-click to remove it' : '';
+        cv.dataset.tip =
+          h.zone === 'drop'
+            ? 'Drop: drag to move it, right-click to remove it'
+            : h.zone === 'rangeStart' || h.zone === 'rangeEnd'
+              ? 'Drag to trim what gets exported'
+              : h.zone === 'effect'
+                ? `${effectLabel(h.effect)} · ${formatTime(h.effect.startMs)} · ${((h.effect.endMs - h.effect.startMs) / 1000).toFixed(2)} s`
+                : '';
+        const nextHover = x >= LABEL_W ? x : undefined;
+        if (nextHover !== hoverX) {
+          hoverX = nextHover;
+          drawFrame();
+        }
         return;
       }
       const t = Math.max(0, Math.min(durationMs(), msOf(x)));
@@ -1080,7 +1107,12 @@ export function Composer(props: Props) {
       setMenu({ x: Math.min(x, width - 220), y: Math.min(y, height - 300), channel, timeMs: snapMs(msOf(x), e.altKey), onEffect: h.zone === 'effect' });
     }
     cv.addEventListener('contextmenu', onContext);
-    const onLeave = () => setHover(undefined);
+    const onLeave = () => {
+      setHover(undefined);
+      hoverX = undefined;
+      cv.dataset.tip = '';
+      drawFrame();
+    };
     cv.addEventListener('pointerleave', onLeave);
     window.addEventListener('keydown', onKey, true);
     const offPreviews = { current: () => {} };
@@ -1155,7 +1187,7 @@ export function Composer(props: Props) {
   const picture = hover && props.previews?.get(rowIds(hover.row));
   return (
     <div ref={host} className="composer-canvas">
-      <canvas ref={canvas} />
+      <canvas ref={canvas} data-tip-at="pointer" />
       {dropMenu && (
         <div className="context-menu" style={{ left: dropMenu.x, top: dropMenu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
           <div className="context-menu-title">Drop at {formatTime(dropMenu.index === undefined ? dropMenu.timeMs : (props.drops?.[dropMenu.index] ?? 0))}</div>

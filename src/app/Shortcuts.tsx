@@ -78,17 +78,27 @@ function groups(hasBeats: boolean): { title: string; rows: Row[] }[] {
       title: 'Show',
       rows: [
         [k(MOD_KEY, 'K'), 'Find a song'],
+        [k('G'), 'Auto-generate'],
+        [k('R'), 'Repeat the selection along the beat'],
+        [k('T'), 'Watch: just the car'],
+        [k(MOD_KEY, 'E'), 'Export'],
+        [or(k('+'), k('−')), 'Zoom in / out'],
+        [k('0'), 'Fit the whole song'],
         [k('?'), 'Show or hide this list'],
       ],
     },
   ];
 }
 
-export function Shortcuts({ hasBeats }: { hasBeats: boolean }) {
+export function Shortcuts({ hasBeats, openSignal }: { hasBeats: boolean; openSignal?: number }) {
   const [hover, setHover] = useState(false);
   const [pinned, setPinned] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const leave = useRef<number>(undefined);
+  // Opened from the Help menu.
+  useEffect(() => {
+    if (openSignal) setPinned(true);
+  }, [openSignal]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

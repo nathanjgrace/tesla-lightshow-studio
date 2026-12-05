@@ -205,7 +205,7 @@ export function LightMap({ scene, sim, playback, vehicle }: Props) {
   if (!layout) return null;
   return (
     <div className={`light-map${hidden ? ' hidden' : ''}`}>
-      <button className="light-map-toggle" onClick={toggle} title={hidden ? 'Show the overhead light map' : 'Hide the overhead light map'}>
+      <button className="light-map-toggle" onClick={toggle} data-tip={hidden ? 'Show the overhead light map' : 'Hide the overhead light map'}>
         {hidden ? 'Light map' : '×'}
       </button>
       {!hidden && <canvas ref={canvas} style={{ width, height }} aria-label="Overhead map of the lights and moving parts in use" />}
