@@ -29,7 +29,7 @@ export function demoAnalysis(): Analysis {
     .map((t, i) => ({ startMs: t, endMs: t + BEAT_MS * 0.8, pitch: TUNE[i % TUNE.length]!, strength: 0.8 }));
   const hopMs = 100;
   const values = Array.from({ length: DEMO_DURATION_MS / hopMs }, (_, i) => sections.find((s) => i * hopMs < s.endMs)?.energy ?? 0.2);
-  return { durationMs: DEMO_DURATION_MS, bpm: 60000 / BEAT_MS, beats, downbeats: beats.filter((_, i) => i % 4 === 0), onsets, bass: [], chords: [], notes, energy: { hopMs, values }, sections };
+  return { durationMs: DEMO_DURATION_MS, bpm: 60000 / BEAT_MS, beats, downbeats: beats.filter((_, i) => i % 4 === 0), onsets, bass: [], chords: [], silences: [], notes, energy: { hopMs, values }, sections };
 }
 
 /** The start screen's show for a car: lights and closures, ending as it began so it loops cleanly. */

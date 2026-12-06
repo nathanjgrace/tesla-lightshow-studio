@@ -664,6 +664,12 @@ class Choreographer {
       if (s.kind === 'dark') for (const id of this.exterior()) this.painter.paint(id, s.startMs, s.endMs, 'off');
     }
     for (const s of this.sections()) if (s.flash) this.drop(s.startMs);
+    // Silence in the song is darkness on the car: nothing left on, and nothing landing where there's no sound.
+    for (const gap of this.a.silences ?? []) {
+      const from = Math.max(gap.startMs, this.startMs);
+      const to = Math.min(gap.endMs, this.endMs);
+      if (to - from >= 100) for (const c of this.profile.channels) if (c.kind !== 'closure') this.painter.paint(c.id, from, to, 'off');
+    }
     this.busyness = this.baseBusyness;
   }
 

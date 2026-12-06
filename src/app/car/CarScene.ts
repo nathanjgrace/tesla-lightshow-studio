@@ -211,7 +211,7 @@ export class CarScene {
   /** Frames are drawn only while something is changing, and for a moment after. */
   private renderUntil = 0;
   private lastRender = 0;
-  private slowFrames = 0;
+
   private readonly timer = new THREE.Timer();
   private autoRotate = false;
   /** Current orbit speed (rad/s), eased toward the target so it starts and stops smoothly. */
@@ -236,10 +236,8 @@ export class CarScene {
     private readonly container: HTMLElement,
     stage: StageId = 'lot',
   ) {
-    // The picture is drawn into the bloom's own buffers, so antialiasing the canvas itself only cost memory.
-    // 1.5x is the sharpest most laptops' graphics can fill smoothly; watchSpeed lowers it further if needed.
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
@@ -297,10 +295,8 @@ export class CarScene {
       // Nothing moving and nothing changed: leave the last frame up (one a second, in case a texture arrived late).
       const now = performance.now();
       if (now >= this.renderUntil && now - this.lastRender < 1000) return;
-      const busy = now - this.lastRender < 100;
       this.lastRender = now;
       this.composer.render();
-      if (busy) this.watchSpeed(dt);
     };
     loop();
   }
@@ -511,18 +507,6 @@ export class CarScene {
   /** Asks for frames to be drawn for the next `ms`. */
   invalidate(ms = 300): void {
     this.renderUntil = Math.max(this.renderUntil, performance.now() + ms);
-  }
-
-  /** On a display this can't keep up with at full sharpness, draws fewer pixels rather than fewer frames. */
-  private watchSpeed(dt: number): void {
-    // Slower than about 45 frames a second, for most of half a second.
-    this.slowFrames = dt > 0.022 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 1);
-    const ratio = this.renderer.getPixelRatio();
-    if (this.slowFrames < 24 || ratio <= 0.75) return;
-    this.slowFrames = 0;
-    this.renderer.setPixelRatio(Math.max(0.75, ratio - 0.25));
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.resize();
   }
 
   /** Moves the car somewhere else. */

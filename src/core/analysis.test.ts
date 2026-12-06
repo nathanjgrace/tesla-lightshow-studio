@@ -160,6 +160,22 @@ describe('analyze: tempo and beats', () => {
     expect(pitchOf(98) - pitchOf(65.4)).toBeGreaterThan(4);
   });
 
+  it('finds the silent stretches', () => {
+    const song = drums({ bpm: 120, bars: 8 });
+    // Two seconds of nothing from 6 s, and the helper's second of silence after the last bar.
+    song.samples.fill(0, 6 * RATE, 8 * RATE);
+    const a = analyze(song.samples, RATE);
+    const gap = a.silences.find((s) => s.startMs > 5000 && s.startMs < 7000)!;
+    expect(gap).toBeDefined();
+    // (The last hi-hat before it is at 5.75 s.)
+    expect(gap.startMs).toBeGreaterThan(5750);
+    expect(gap.startMs).toBeLessThan(6150);
+    expect(gap.endMs).toBeGreaterThan(7850);
+    expect(gap.endMs).toBeLessThanOrEqual(8000);
+    // The space between hits isn't silence.
+    expect(a.silences.filter((s) => s.endMs < 5700)).toEqual([]);
+  });
+
   it('copes with silence', () => {
     const a = analyze(new Float32Array(RATE * 5), RATE);
     expect(a.beats).toEqual([]);

@@ -29,6 +29,7 @@ function song(): Analysis {
     bass: [],
     chords: [],
     notes: beats.filter((t) => t >= 24000 && t < 72000).map((t, i) => ({ startMs: t, endMs: t + 400, pitch: TUNE[i % TUNE.length]!, strength: 0.8 })),
+    silences: [],
     energy: { hopMs: 100, values: [] },
     sections: [sec(0, 16000, 'intro', 0.2), sec(16000, 24000, 'build', 0.55), sec(24000, 56000, 'drop', 0.95), sec(56000, 72000, 'verse', 0.6), sec(72000, 80000, 'outro', 0.2)],
   };
@@ -440,6 +441,24 @@ describe('generateShow', () => {
     const plate = starts(withBand, 'licensePlate');
     expect(inDrop(chords).filter((c) => near(plate, c.startMs)).length / inDrop(chords).length).toBeGreaterThan(0.9);
     expect(starts(base, 'licensePlate')).toEqual([]);
+  });
+
+  it('turns every light off where the song is silent', () => {
+    const car = VEHICLES_BY_ID.get('modelS-2021')!;
+    const gap = { startMs: 30000, endMs: 33000 };
+    const show = compile(generateShow({ ...song(), silences: [gap] }, car, FRAMES, opts({ style: 'party', intensity: 1 })));
+    const lit = (fromMs: number, toMs: number) => {
+      let n = 0;
+      for (const def of CHANNELS_BY_ID.values()) {
+        if (effectFamily(def.id) !== 'light') continue;
+        for (let f = Math.ceil(fromMs / 20); f < toMs / 20; f++) if (show.data[f * show.channelCount + def.index]! > 0) n++;
+      }
+      return n;
+    };
+    expect(lit(gap.startMs + 20, gap.endMs)).toBe(0);
+    // The drop around it is still lit.
+    expect(lit(26000, 30000)).toBeGreaterThan(100);
+    expect(lit(33000, 37000)).toBeGreaterThan(100);
   });
 
   it('says which lights follow which sounds', () => {

@@ -62,6 +62,8 @@ export interface Analysis {
   /** Loudness, 0..1, one value per `hopMs`. */
   energy: { hopMs: number; values: number[] };
   sections: Section[];
+  /** Stretches with no sound in them (a stop, a gap before the drop, a quiet lead-in or tail), half a second or longer. */
+  silences: { startMs: number; endMs: number }[];
 }
 
 const TARGET_RATE = 22050;
@@ -109,6 +111,7 @@ export function analyze(input: Float32Array, inputRate: number): Analysis {
     notes,
     energy: { hopMs, values: Array.from(energy) },
     sections,
+    silences: findSilences(loud, hopMs, durationMs),
   };
 }
 
@@ -336,6 +339,29 @@ function barStarts(beats: number[], lowPower: Float32Array): number[] {
   beats.forEach((t, i) => (sums[i % 4]! += accent(t)));
   const phase = sums.indexOf(Math.max(...sums));
   return beats.filter((_, i) => i % 4 === phase);
+}
+
+/**
+ * Where the song goes silent: frames 45 dB or more under its loud parts, for
+ * at least half a second (shorter gaps are just the space between notes). The frame at each edge still holds some sound (frames are
+ * 46 ms wide), so each stretch is pulled in by a frame.
+ */
+function findSilences(loudness: Float32Array, hopMs: number, durationMs: number): { startMs: number; endMs: number }[] {
+  const loud = percentile(loudness, 0.95);
+  if (loud < -60) return [{ startMs: 0, endMs: durationMs }];
+  const out: { startMs: number; endMs: number }[] = [];
+  let from = -1;
+  for (let t = 0; t <= loudness.length; t++) {
+    const quiet = t < loudness.length && loudness[t]! < loud - 45;
+    if (quiet && from < 0) from = t;
+    if (!quiet && from >= 0) {
+      const startMs = from === 0 ? 0 : (from + 1) * hopMs + (FRAME / 2 / HOP) * hopMs;
+      const endMs = t === loudness.length ? durationMs : (t - 1) * hopMs + (FRAME / 2 / HOP) * hopMs;
+      if (endMs - startMs >= 500) out.push({ startMs, endMs });
+      from = -1;
+    }
+  }
+  return out;
 }
 
 /** Loudness smoothed over about a second and scaled to 0..1 between the song's quiet and loud parts. */
