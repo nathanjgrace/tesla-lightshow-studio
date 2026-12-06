@@ -4523,3 +4523,22 @@ button.part-lock.on {
   background: var(--surface-3);
   color: var(--fg);
 }
+
+/* "Surprise me": a genre and a roll of the dice, under the search box. */
+.song-surprise > .muted {
+  margin-right: auto;
+}
+
+.song-surprise select {
+  height: 32px;
+}
+
+.song-picked {
+  position: relative;
+}
+
+.song-reroll {
+  position: absolute;
+  top: 0;
+  right: 0;
+}

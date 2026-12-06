@@ -131,5 +131,31 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   await browser.close();
 }
 
+// "Surprise me": a known song from a genre, found in the catalog and offered with its clip.
+{
+  section = 'Chromium: Surprise me';
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => check(false, `page error: ${e.message}`));
+  await page.goto(SITE);
+  await page.waitForSelector('.topbar');
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.song-surprise');
+  await page.selectOption('.song-surprise select', 'rock');
+  let title = null;
+  for (let attempt = 1; attempt <= 3 && !title; attempt++) {
+    await page.click('.song-surprise button');
+    title = await page.waitForSelector('.song-card-title', { timeout: 25000 }).then((t) => t.textContent(), () => null);
+    if (!title) {
+      log(`attempt ${attempt}: no song picked (${(await page.textContent('.song-empty-title').catch(() => null)) ?? 'no message'})`, true);
+      await page.click('.song-retry').catch(() => {});
+      await page.waitForTimeout(8000);
+    }
+  }
+  check(!!title, `picks a rock song (“${title}”)`);
+  if (title) check((await page.locator('.song-reroll').count()) === 1, 'offers another song');
+  await browser.close();
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nAll song search checks passed');
 process.exit(failed ? 1 : 0);

@@ -18,6 +18,7 @@ on:
       - 'src/core/generate.ts'
       - 'src/core/melody.ts'
       - 'src/core/songSearch.ts'
+      - 'src/core/songPicks.ts'
       - 'scripts/song-search-check.mjs'
       - '.github/workflows/song-search-check.yml'
 

@@ -1,4 +1,5 @@
 import {
+  Dices,
   ArrowLeft,
   ArrowUpRight,
   CircleCheck,
@@ -17,7 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { artworkAt, formatLength, songInfo, SOURCE_NAMES, type SongInfo, type SongResult, type SongSource } from '../core/songSearch';
+import { GENRE_IDS, GENRES, pickKey, pickSong, type GenreId } from '../core/songPicks';
+import { artworkAt, formatLength, sameSong, songInfo, SOURCE_NAMES, type SongInfo, type SongResult, type SongSource } from '../core/songSearch';
+import { store, stored } from './storage';
 import { AUDIO_ACCEPT, isAudioFile } from '../library/load';
 import { Dialog } from './dialogs';
 import { previewClip, resetSongSearch, searchSongs, SongSearchError, type SourceFailure } from './musicSearch';
@@ -99,6 +102,15 @@ export function SongSearchDialog({
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
+  // "Surprise me": a well-known song from a genre, found in the catalog like any search.
+  const [genre, setGenre] = useState<GenreId | 'any'>(() => {
+    const saved = stored('genre');
+    return GENRE_IDS.includes(saved as GenreId) ? (saved as GenreId) : 'any';
+  });
+  const [rolling, setRolling] = useState(false);
+  const [surprised, setSurprised] = useState(false);
+  const [surpriseError, setSurpriseError] = useState<string>();
+  const rolled = useRef(new Set<string>());
   const audio = useRef<HTMLAudioElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -185,12 +197,44 @@ export function SongSearchDialog({
 
   function pick(song: SongResult) {
     if (playing && playing !== song.id) stopPreview();
+    setSurprised(false);
     setSelected(song);
     setFileError(undefined);
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.song-drop button')?.focus());
   }
 
+  async function surprise() {
+    if (rolling || busy) return;
+    stopPreview();
+    setRolling(true);
+    setSurpriseError(undefined);
+    setFileError(undefined);
+    try {
+      // A song the catalog doesn't have (or has under another spelling) is skipped for the next.
+      for (let tries = 0; tries < 3; tries++) {
+        const song = pickSong(genre, Math.random(), rolled.current);
+        rolled.current.add(pickKey(song));
+        const found = await searchSongs(`${song.artist} ${song.title}`, { limit: 8 });
+        const match = sameSong(found, song) ?? found.find((r) => r.title.toLowerCase().includes(song.title.toLowerCase().slice(0, 12)));
+        if (match) {
+          setSelected(match);
+          setSurprised(true);
+          return;
+        }
+      }
+      setSurpriseError('Couldn’t find those songs in the catalog just now. Try again, or search by name.');
+    } catch (e) {
+      if (e instanceof SongSearchError) {
+        setFailures(e.failures);
+        setStatus('error');
+      } else setSurpriseError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRolling(false);
+    }
+  }
+
   function backToResults() {
+    setSurprised(false);
     setSelected(undefined);
     requestAnimationFrame(() => input.current?.focus());
   }
@@ -303,8 +347,13 @@ export function SongSearchDialog({
         {selected ? (
           <div className="song-picked">
             <button className="song-back" onClick={backToResults}>
-              <ArrowLeft size={14} /> Back to results
+              <ArrowLeft size={14} /> {surprised ? 'Back to search' : 'Back to results'}
             </button>
+            {surprised && (
+              <button className="song-reroll" disabled={rolling || busy} onClick={() => void surprise()}>
+                {rolling ? <LoaderCircle size={14} className="song-spin" /> : <Dices size={14} />} Another {genre === 'any' ? 'song' : `${GENRES[genre].label} song`}
+              </button>
+            )}
             <div
               className="song-card"
               style={selected.artworkUrl ? ({ '--art': `url("${artworkAt(selected.artworkUrl, 200).replace(/"/g, '%22')}")` } as CSSProperties) : undefined}
@@ -347,7 +396,7 @@ export function SongSearchDialog({
                 <span className="song-clip-title">No copy of the song?</span>
                 <span className="muted">Use its 30-second preview from Deezer. The show will be 30 seconds long.</span>
               </span>
-              <button disabled={busy} onClick={() => void useClip()}>
+              <button className={surprised ? 'primary' : ''} disabled={busy} onClick={() => void useClip()}>
                 <Scissors size={15} /> Use the 30-second clip
               </button>
             </div>
@@ -386,6 +435,30 @@ export function SongSearchDialog({
                 <FolderOpen size={15} /> Choose a file…
               </button>
             </div>
+
+            <div className="song-or-file song-surprise">
+              <span className="muted">Not sure what to pick?</span>
+              <select
+                aria-label="Genre"
+                value={genre}
+                onChange={(e) => {
+                  const g = e.target.value as GenreId | 'any';
+                  setGenre(g);
+                  store('genre', g);
+                }}
+              >
+                <option value="any">Any genre</option>
+                {GENRE_IDS.map((g) => (
+                  <option key={g} value={g}>
+                    {GENRES[g].label}
+                  </option>
+                ))}
+              </select>
+              <button disabled={rolling || busy} onClick={() => void surprise()} data-tip="Picks a well-known song for you; you can listen first, and use its 30-second clip">
+                {rolling ? <LoaderCircle size={15} className="song-spin" /> : <Dices size={15} />} Surprise me
+              </button>
+            </div>
+            {surpriseError && <p className="error-text song-file-error">{surpriseError}</p>}
 
             <div className="song-results">
               {results.length > 0 ? (

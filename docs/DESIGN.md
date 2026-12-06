@@ -243,6 +243,10 @@ The editor works on one car. A **Single car / Multiple cars** switch is in the t
 - **Checked against the real APIs** by `.github/workflows/song-search-check.yml` (weekly, on demand, and when the search code changes). It runs Chromium and WebKit with Apple working, blocked, rate-limited, and both catalogs blocked, and checks that results appear and previews play.
 - Pure logic (URL building, defensive parsing, artwork sizes, length check, file-name matching) is in `src/core/songSearch.ts`, tested against a hand-written sample response, since tests never call the network.
 
+### Surprise me (December 2026)
+
+Under the search box: a genre list and a "Surprise me" button. It picks from a hand-kept list of well-known songs per genre (`src/core/songPicks.ts`: titles and artists only), looks the pick up in the catalog like any search, and shows it as the selected song, with "Another song" to roll again and the 30-second clip as the main button. A pick the catalog can't find is skipped for the next (three tries). No repeats until a genre runs out.
+
 ## 11. Risks
 
 - **The car is the real spec.** Some rules are documented loosely and Tesla's own examples bend them (research §6). We need real-car testing, especially for Model X variants.
