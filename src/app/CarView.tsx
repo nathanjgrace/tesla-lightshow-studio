@@ -156,7 +156,6 @@ export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, 
           <>
             <Menu
               className="scene-menu"
-              plain
               align="left"
               ariaLabel="Scene"
               tip="Where the car stands"
@@ -179,7 +178,7 @@ export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, 
           data-tip-side="top"
         >
           <Rotate3d size={14} />
-          Auto-rotate
+          Rotate
         </button>
         <span className="preset-gap" />
         {CAMERA_PRESETS.map((p) => (

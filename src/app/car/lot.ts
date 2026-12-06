@@ -230,9 +230,9 @@ export function buildLot(scene: THREE.Scene): Lot {
       const glow = new THREE.Mesh(headGeometry, head);
       glow.position.set(x, CURB_HEIGHT + LAMP_HEIGHT, z);
       group.add(base, post, glow);
-      // Only the nearest island's lamps cast light; farther ones just glow.
-      if (k === 0 || k === -1) {
-        const light = new THREE.PointLight(LAMP_COLOR, 150, 32, 1.4);
+      // Only the four nearest lamps cast light; the rest just glow. Every light is worked out for every pixel, so few is fast.
+      if ((k === 0 || k === -1) && Math.abs(z) < 20) {
+        const light = new THREE.PointLight(LAMP_COLOR, 170, 32, 1.4);
         light.position.copy(glow.position).add(new THREE.Vector3(0, -0.3, 0));
         group.add(light);
       }

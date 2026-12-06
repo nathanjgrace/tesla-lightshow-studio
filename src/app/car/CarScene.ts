@@ -197,6 +197,7 @@ export class CarScene {
   private bodyKey = '';
   private readonly cabinLight = new THREE.PointLight('#fff', 0, 4, 1.5);
   private sim: Simulation | undefined;
+  private shownSim: Simulation | undefined;
   private frame = 0;
   private timeS = 0;
   private raf = 0;
@@ -235,8 +236,10 @@ export class CarScene {
     private readonly container: HTMLElement,
     stage: StageId = 'lot',
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // The picture is drawn into the bloom's own buffers, so antialiasing the canvas itself only cost memory.
+    // 1.5x is the sharpest most laptops' graphics can fill smoothly; watchSpeed lowers it further if needed.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
@@ -512,11 +515,13 @@ export class CarScene {
 
   /** On a display this can't keep up with at full sharpness, draws fewer pixels rather than fewer frames. */
   private watchSpeed(dt: number): void {
-    this.slowFrames = dt > 0.03 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 2);
+    // Slower than about 45 frames a second, for most of half a second.
+    this.slowFrames = dt > 0.022 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 1);
     const ratio = this.renderer.getPixelRatio();
-    if (this.slowFrames < 45 || ratio <= 1) return;
+    if (this.slowFrames < 24 || ratio <= 0.75) return;
     this.slowFrames = 0;
-    this.renderer.setPixelRatio(Math.max(1, ratio - 0.25));
+    this.renderer.setPixelRatio(Math.max(0.75, ratio - 0.25));
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.resize();
   }
 
@@ -561,7 +566,11 @@ export class CarScene {
 
   setTime(timeMs: number): void {
     if (!this.sim) return;
-    this.frame = Math.min(this.sim.frameCount - 1, Math.max(0, Math.floor(timeMs / this.sim.stepTimeMs)));
+    const frame = Math.min(this.sim.frameCount - 1, Math.max(0, Math.floor(timeMs / this.sim.stepTimeMs)));
+    // The show moves in steps of 20 ms; the screen may ask more often than that.
+    if (frame === this.frame && this.shownSim === this.sim) return;
+    this.frame = frame;
+    this.shownSim = this.sim;
     this.timeS = timeMs / 1000;
     this.applyFrame();
   }
