@@ -16,6 +16,7 @@ import type { FseqFile } from '../core/fseq';
 import { CLOSURE_KINDS, EFFECT_LABELS, effectFamily, effectLabel, LIGHT_KINDS, newEffectId, placeEffects, type Effect, type EffectKind } from '../core/project';
 import type { Simulation } from '../core/simulate';
 import { formatTime } from '../core/validate';
+import { columnLevel } from '../core/waveform';
 import type { ChannelGroup, VehicleProfile } from '../core/vehicles';
 import type { Peaks } from './audio';
 import type { Playback } from './playback';
@@ -29,6 +30,12 @@ const LABEL_W = 206;
 const THUMB_W = 30;
 const RULER_H = 24;
 const WAVE_H = 56;
+/** Waveform layers, back to front. */
+const WAVE_BANDS = [
+  ['low', '#2f5fe0'],
+  ['mid', '#f2a444'],
+  ['high', '#f3f6fc'],
+] as const;
 const ROW_H = 20;
 const GROUP_H = 26;
 /** Closure rows are taller: they show how far open the closure is and take a target height for moves. */
@@ -602,23 +609,17 @@ export function Composer(props: Props) {
       sctx.fillStyle = '#0d1014';
       sctx.fillRect(LABEL_W, RULER_H, width - LABEL_W, WAVE_H);
       if (peaks) {
-        const grad = sctx.createLinearGradient(0, RULER_H, 0, RULER_H + WAVE_H);
-        grad.addColorStop(0, '#7aa2ff');
-        grad.addColorStop(0.5, '#4f7de6');
-        grad.addColorStop(1, '#7aa2ff');
-        sctx.fillStyle = grad;
-        for (let x = LABEL_W; x < width; x++) {
-          const a = Math.floor(msOf(x) / peaks.bucketMs);
-          const b = Math.max(a + 1, Math.floor((msOf(x) + msPerPx) / peaks.bucketMs));
-          let lo = 0;
-          let hi = 0;
-          for (let i = Math.max(0, a); i < b && i < peaks.min.length; i++) {
-            if (peaks.min[i]! < lo) lo = peaks.min[i]!;
-            if (peaks.max[i]! > hi) hi = peaks.max[i]!;
+        // Bass at the back, mids over it, highs on top: each as tall as that band is loud.
+        const half = WAVE_H / 2 - 3;
+        for (const [band, color] of WAVE_BANDS) {
+          const levels = peaks[band];
+          sctx.fillStyle = color;
+          for (let x = LABEL_W; x < width; x++) {
+            const a = Math.floor(msOf(x) / peaks.bucketMs);
+            const b = Math.max(a + 1, Math.floor((msOf(x) + msPerPx) / peaks.bucketMs));
+            const h = columnLevel(levels, a, b) * half;
+            if (h >= 0.5) sctx.fillRect(x, midY - h, 1, h * 2);
           }
-          const top = midY - hi * (WAVE_H / 2 - 4);
-          const bottom = midY - lo * (WAVE_H / 2 - 4);
-          sctx.fillRect(x, top, 1, Math.max(1, bottom - top));
         }
       }
       // The arrangement: each part as a block under the waveform, with a line up through the music where it starts.
@@ -723,7 +724,20 @@ export function Composer(props: Props) {
       sctx.fillRect(0, 0, LABEL_W, HEADER_H);
       sctx.fillStyle = C.labelDim;
       sctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
-      sctx.fillText(peaks ? 'MUSIC' : 'MUSIC (NONE)', 14, RULER_H + WAVE_H / 2 + 4);
+      sctx.fillText(peaks ? 'MUSIC' : 'MUSIC (NONE)', 14, RULER_H + 18);
+      if (peaks) {
+        // What the waveform's colors are.
+        sctx.font = '10px Inter Variable, system-ui, sans-serif';
+        let lx = 14;
+        for (const [band, color] of WAVE_BANDS) {
+          const word = { low: 'bass', mid: 'mids', high: 'highs' }[band];
+          sctx.fillStyle = color;
+          sctx.fillRect(lx, RULER_H + 26, 7, 7);
+          sctx.fillStyle = C.labelDim;
+          sctx.fillText(word, lx + 10, RULER_H + 33);
+          lx += 18 + sctx.measureText(word).width;
+        }
+      }
       // The parts get the label column's one bright heading.
       sctx.fillStyle = '#fff';
       sctx.font = '700 12px Inter Variable, system-ui, sans-serif';
@@ -733,7 +747,7 @@ export function Composer(props: Props) {
       sctx.fillText(d().onPlacePart ? 'drag, stretch, click' : '', 14, PARTS_Y + PARTS_H / 2 + 13);
       if (a?.bpm) {
         sctx.font = '10px Inter Variable, system-ui, sans-serif';
-        sctx.fillText(`${Math.round(a.bpm)} BPM`, 14, RULER_H + WAVE_H / 2 + 18);
+        sctx.fillText(`${Math.round(a.bpm)} BPM`, 14, RULER_H + 48);
       }
       sctx.fillStyle = C.grid;
       sctx.fillRect(0, HEADER_H - 1, width, 1);

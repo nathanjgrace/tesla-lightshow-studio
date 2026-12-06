@@ -26,6 +26,8 @@ function song(): Analysis {
     beats,
     downbeats: beats.filter((_, i) => i % 4 === 0),
     onsets,
+    bass: [],
+    chords: [],
     notes: beats.filter((t) => t >= 24000 && t < 72000).map((t, i) => ({ startMs: t, endMs: t + 400, pitch: TUNE[i % TUNE.length]!, strength: 0.8 })),
     energy: { hopMs: 100, values: [] },
     sections: [sec(0, 16000, 'intro', 0.2), sec(16000, 24000, 'build', 0.55), sec(24000, 56000, 'drop', 0.95), sec(56000, 72000, 'verse', 0.6), sec(72000, 80000, 'outro', 0.2)],
@@ -406,9 +408,43 @@ describe('generateShow', () => {
     });
   });
 
+  it('gives a bass line and chords their own lights', () => {
+    const car = VEHICLES_BY_ID.get('modelS-2021')!;
+    const base = song();
+    // A bass note on the "and" of 2 in every bar (away from the kicks), and a chord on the "and" of 4.
+    const bass = base.downbeats.map((t, i) => ({ startMs: t + 750, endMs: t + 1150, pitch: i % 2 ? 43 : 36, strength: 0.8 }));
+    const chords = base.downbeats.map((t) => ({ startMs: t + 1750, endMs: t + 2000, strength: 0.8 }));
+    const starts = (a: Analysis, channel: string) =>
+      generateShow(a, car, FRAMES, opts())
+        .filter((e) => e.channel === channel && e.kind === 'on' && e.startMs >= 24000 && e.startMs < 56000)
+        .map((e) => e.startMs);
+    const near = (times: number[], t: number) => times.some((x) => Math.abs(x - t) <= 40);
+    const inDrop = <T extends { startMs: number }>(xs: T[]) => xs.filter((x) => x.startMs >= 24000 && x.startMs < 56000);
+
+    // Without a bass line, the tail lights flash with the kick.
+    const kicks = base.onsets.filter((o) => o.band === 'low' && o.timeMs >= 24000 && o.timeMs < 56000).map((o) => o.timeMs);
+    const before = starts(base, 'leftTail');
+    expect(kicks.filter((t) => near(before, t)).length / kicks.length).toBeGreaterThan(0.8);
+
+    const withBand: Analysis = { ...base, bass, chords };
+    const tails = starts(withBand, 'leftTail');
+    expect(inDrop(bass).filter((n) => near(tails, n.startMs)).length / inDrop(bass).length).toBeGreaterThan(0.9);
+    expect(kicks.filter((t) => near(tails, t)).length / kicks.length).toBeLessThan(0.1);
+    // The kick keeps the front.
+    const beams = starts(withBand, 'leftInnerMainBeam');
+    expect(kicks.filter((t) => near(beams, t)).length / kicks.length).toBeGreaterThan(0.8);
+    // Higher bass notes add the rear fog; chords get the license plate light.
+    const fog = starts(withBand, 'rearFog');
+    expect(fog.length).toBeGreaterThan(0);
+    expect(fog.length).toBeLessThan(tails.length);
+    const plate = starts(withBand, 'licensePlate');
+    expect(inDrop(chords).filter((c) => near(plate, c.startMs)).length / inDrop(chords).length).toBeGreaterThan(0.9);
+    expect(starts(base, 'licensePlate')).toEqual([]);
+  });
+
   it('says which lights follow which sounds', () => {
     const s = musicMap(VEHICLES_BY_ID.get('modelS-2021')!);
-    expect(s.map((r) => r.sound)).toEqual(['Kick drum', 'Snare and claps', 'Hi-hats', 'Melody', 'Drops']);
+    expect(s.map((r) => r.sound)).toEqual(['Kick drum', 'Snare and claps', 'Hi-hats', 'Bass line', 'Guitar, piano and horn chords', 'Melody', 'Drops']);
     expect(s[0]!.lights).toMatch(/inner main beams/i);
     const ct = musicMap(VEHICLES_BY_ID.get('cybertruck-2024')!);
     expect(ct.find((r) => r.sound === 'Melody')!.lights).toMatch(/front light bar/i);

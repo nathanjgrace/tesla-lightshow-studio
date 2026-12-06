@@ -1,7 +1,11 @@
 // Music analysis for auto-generated shows: tempo and beats, bar starts,
-// drum-like hits by frequency band, the melody's notes (melody.ts), a
-// loudness curve, and sections (intro, verse, build, chorus, drop, break,
-// outro).
+// drum hits by frequency band, the bass line, chords (guitar, piano, horn
+// stabs), the melody's notes (melody.ts), a loudness curve, and sections
+// (intro, verse, build, chorus, drop, break, outro).
+//
+// Drums are told from pitched instruments by what happens after the attack:
+// a drum's sound is gone within a tenth of a second, a bass note or a chord
+// is still ringing.
 //
 // Methods are standard and small enough to read: spectral-flux onsets,
 // tempo by autocorrelation with a preference for ~120 BPM, and dynamic-
@@ -23,6 +27,14 @@ export interface Onset {
   band: Band;
 }
 
+/** A chord struck by a guitar, piano, horns or the like, for as long as it rings. */
+export interface Strum {
+  startMs: number;
+  endMs: number;
+  /** 0..1, relative to the song's strongest attacks in the mids. */
+  strength: number;
+}
+
 export type SectionKind = 'intro' | 'verse' | 'build' | 'chorus' | 'drop' | 'break' | 'outro';
 
 export interface Section {
@@ -41,6 +53,10 @@ export interface Analysis {
   /** Bar starts (every fourth beat), ms. */
   downbeats: number[];
   onsets: Onset[];
+  /** The bass line, note by note. Pitch is rough: good for higher or lower. */
+  bass: Note[];
+  /** Chords from guitars, pianos and horns: attacks in the mids that ring on. */
+  chords: Strum[];
   /** The lead line (voice or lead instrument), note by note. */
   notes: Note[];
   /** Loudness, 0..1, one value per `hopMs`. */
@@ -51,7 +67,7 @@ export interface Analysis {
 const TARGET_RATE = 22050;
 const FRAME = 1024;
 const HOP = 256;
-const BANDS: Record<Band, [number, number]> = { low: [30, 150], mid: [150, 2500], high: [4000, 11000] };
+const BANDS: Record<Band, [number, number]> = { low: [30, 150], mid: [300, 2500], high: [4000, 11000] };
 const MIN_BPM = 60;
 const MAX_BPM = 190;
 
@@ -72,8 +88,15 @@ export function analyze(input: Float32Array, inputRate: number): Analysis {
   const beats = beatFrames.map(frameMs);
   const downbeats = barStarts(beatFrames, features.lowPower).map(frameMs);
   const energy = loudnessCurve(loud, Math.round(1000 / hopMs));
-  const onsets = bandOnsets(features.bandFlux, features.lowPower, hopMs).map(([t, strength, band]) => ({ timeMs: frameMs(t), strength, band }));
+  const hits = bandOnsets(features, hopMs);
+  const onsets = hits.drums.map(([t, strength, band]) => ({ timeMs: frameMs(t), strength, band }));
   onsets.sort((a, b) => a.timeMs - b.timeMs);
+  const notes = melody(input, inputRate);
+  const bass = bassNotes(features, hopMs).map(([t, end, pitch, strength]) => ({ startMs: frameMs(t), endMs: frameMs(end), pitch, strength }));
+  // An attack that starts a note of the tune belongs to the tune.
+  const chords = hits.chords
+    .map(([t, end, strength]) => ({ startMs: frameMs(t), endMs: frameMs(end), strength }))
+    .filter((c) => !notes.some((n) => n.strength >= 0.5 && Math.abs(n.startMs - c.startMs) < 60));
   const sections = findSections(energy, hopMs, downbeats, durationMs);
   return {
     durationMs,
@@ -81,7 +104,9 @@ export function analyze(input: Float32Array, inputRate: number): Analysis {
     beats,
     downbeats,
     onsets,
-    notes: melody(input, inputRate),
+    bass,
+    chords,
+    notes,
     energy: { hopMs, values: Array.from(energy) },
     sections,
   };
@@ -108,6 +133,12 @@ interface Features {
   bandFlux: Record<Band, Float32Array>;
   /** Power below 150 Hz, linear. */
   lowPower: Float32Array;
+  /** Power where bass notes sit (40-250 Hz), its rise in the log spectrum, and its strongest frequency. */
+  bassPower: Float32Array;
+  bassFlux: Float32Array;
+  bassHz: Float32Array;
+  /** Power in the mids, linear. */
+  midPower: Float32Array;
   /** Frame loudness in dB (RMS). */
   loudness: Float32Array;
 }
@@ -127,6 +158,12 @@ function spectralFeatures(samples: Float32Array, rate: number, frames: number): 
   const bandFlux = { low: new Float32Array(frames), mid: new Float32Array(frames), high: new Float32Array(frames) };
   const loudness = new Float32Array(frames);
   const lowPower = new Float32Array(frames);
+  const bassRange = range(40, 250);
+  const bassPower = new Float32Array(frames);
+  const bassFlux = new Float32Array(frames);
+  const bassHz = new Float32Array(frames);
+  const midPower = new Float32Array(frames);
+  const power = (k: number) => re[k]! * re[k]! + im[k]! * im[k]!;
   for (let t = 0; t < frames; t++) {
     const offset = t * HOP;
     let energy = 0;
@@ -139,11 +176,24 @@ function spectralFeatures(samples: Float32Array, rate: number, frames: number): 
     loudness[t] = 10 * Math.log10(energy / FRAME + 1e-10);
     fft(re, im);
     for (let k = 0; k < bins; k++) cur[k] = Math.log1p(100 * Math.hypot(re[k]!, im[k]!));
-    for (let k = bandRanges.low[0]; k <= bandRanges.low[1]; k++) lowPower[t]! += re[k]! * re[k]! + im[k]! * im[k]!;
+    for (let k = bandRanges.low[0]; k <= bandRanges.low[1]; k++) lowPower[t]! += power(k);
+    for (let k = bandRanges.mid[0]; k <= bandRanges.mid[1]; k++) midPower[t]! += power(k);
+    let top = bassRange[0];
+    for (let k = bassRange[0]; k <= bassRange[1]; k++) {
+      bassPower[t]! += power(k);
+      if (power(k) > power(top)) top = k;
+    }
+    // Between bins by parabola: bins are 21 Hz apart, bass notes a few Hz.
+    const [pa, pb, pc] = [Math.sqrt(power(top - 1)), Math.sqrt(power(top)), Math.sqrt(power(top + 1))];
+    const curve = pa - 2 * pb + pc;
+    bassHz[t] = (top + (curve < 0 ? (0.5 * (pa - pc)) / curve : 0)) * binHz;
     if (t > 0) {
       let f = 0;
       for (let k = all[0]; k <= all[1]; k++) f += Math.max(0, cur[k]! - prev[k]!);
       flux[t] = f;
+      let bf = 0;
+      for (let k = bassRange[0]; k <= bassRange[1]; k++) bf += Math.max(0, cur[k]! - prev[k]!);
+      bassFlux[t] = bf / (bassRange[1] - bassRange[0] + 1);
       for (const band of Object.keys(bandRanges) as Band[]) {
         const [lo, hi] = bandRanges[band];
         let b = 0;
@@ -153,7 +203,7 @@ function spectralFeatures(samples: Float32Array, rate: number, frames: number): 
     }
     [prev, cur] = [cur, prev];
   }
-  return { flux, bandFlux, lowPower, loudness };
+  return { flux, bandFlux, lowPower, bassPower, bassFlux, bassHz, midPower, loudness };
 }
 
 function movingMean(x: ArrayLike<number>, radius: number): Float32Array {
@@ -299,11 +349,53 @@ function loudnessCurve(loudness: Float32Array, radius: number): Float32Array {
 }
 
 /**
+ * What a hit leaves behind. `ratio` is how much of the jump in power is still
+ * there 105-175 ms after the peak: near 0 for a drum, near 1 for a held note.
+ * It's NaN where the power didn't clearly jump (a hit buried in a loud mix).
+ */
+function ring(power: Float32Array, t: number): { peakAt: number; peak: number; before: number; ratio: number } {
+  let before = Infinity;
+  for (let d = 1; d <= 4; d++) before = Math.min(before, power[t - d] ?? Infinity);
+  if (!Number.isFinite(before)) before = 0;
+  let peakAt = t;
+  for (let d = 0; d <= 4; d++) if ((power[t + d] ?? 0) > power[peakAt]!) peakAt = t + d;
+  const peak = power[peakAt]!;
+  let later = 0;
+  let n = 0;
+  for (let d = 9; d <= 15; d++) {
+    if (peakAt + d >= power.length) break;
+    later += power[peakAt + d]!;
+    n++;
+  }
+  let ratio = n && peak > 1.3 * before ? (later / n - before) / (peak - before) : NaN;
+  // Louder afterwards than at the hit: something else arrived, which says nothing about this hit.
+  if (ratio > 1.2) ratio = NaN;
+  return { peakAt, peak, before, ratio };
+}
+
+/** The frame where a note that peaked at `peakAt` has faded to 30% of its jump, before `limit`. */
+function ringEnd(power: Float32Array, r: { peakAt: number; peak: number; before: number }, limit: number): number {
+  const floor = r.before + 0.3 * (r.peak - r.before);
+  let t = r.peakAt;
+  while (t + 1 < limit && t + 1 < power.length && power[t + 1]! > floor) t++;
+  return t;
+}
+
+/** The next picked onset after `i` where the power clearly jumps: the next note, not a drum bleeding in. */
+function nextJump(power: Float32Array, picked: [number, number][], i: number): number {
+  for (let j = i + 1; j < picked.length; j++) if (!Number.isNaN(ring(power, picked[j]![0]).ratio)) return picked[j]![0];
+  return Infinity;
+}
+
+/**
  * Hits per band. A hit counts for a band only if that band dominates the
  * moment (relative to each band's own loudest hits): a snare's noise also
- * reaches into the bass, but it isn't a kick.
+ * reaches into the bass, but it isn't a kick. An attack in the mids that
+ * rings on is a chord, not a snare.
  */
-function bandOnsets(flux: Record<Band, Float32Array>, lowPower: Float32Array, hopMs: number): [number, number, Band][] {
+function bandOnsets(f: Features, hopMs: number): { drums: [number, number, Band][]; chords: [number, number, number][] } {
+  const flux = f.bandFlux;
+  const lowPower = f.lowPower;
   const bands = Object.keys(flux) as Band[];
   // A kick is a real jump in bass power; the log spectrum overstates small ones.
   const rise = new Float32Array(lowPower.length);
@@ -321,14 +413,51 @@ function bandOnsets(flux: Record<Band, Float32Array>, lowPower: Float32Array, ho
     for (let d = -1; d <= 1; d++) m = Math.max(m, flux[b][t + d] ?? 0);
     return m / top[b];
   };
-  const out: [number, number, Band][] = [];
+  const drums: [number, number, Band][] = [];
+  const chords: [number, number, number][] = [];
+  const maxRing = Math.round(1500 / hopMs);
   for (const band of bands) {
-    for (const [t, strength] of pickOnsets(flux[band], hopMs)) {
+    const picked = pickOnsets(flux[band], hopMs);
+    for (const [i, [t, strength]] of picked.entries()) {
+      if (band === 'mid') {
+        // A chord under a hi-hat is still a chord: ringing on settles it before loudness does.
+        const r = ring(f.midPower, t);
+        if (r.ratio > 0.3) {
+          const end = ringEnd(f.midPower, r, Math.min(t + maxRing, nextJump(f.midPower, picked, i)));
+          chords.push([t, Math.max(end, t + Math.round(120 / hopMs)), strength]);
+          continue;
+        }
+      }
       const others = Math.max(...bands.filter((b) => b !== band).map((b) => level(b, t)));
       if (level(band, t) < 0.5 * others) continue;
       if (band === 'low' && rise[t]! < 0.2 * topRise) continue;
-      out.push([t, strength, band]);
+      drums.push([t, strength, band]);
     }
+  }
+  return { drums, chords };
+}
+
+/**
+ * Bass notes: jumps in the bass that ring on (a kick drum's thump is over in
+ * a tenth of a second). [start frame, end frame, MIDI pitch, strength].
+ */
+function bassNotes(f: Features, hopMs: number): [number, number, number, number][] {
+  const loud = percentile(f.bassPower, 0.99);
+  if (!(loud > 0)) return [];
+  const picked = pickOnsets(f.bassFlux, hopMs);
+  const maxRing = Math.round(2000 / hopMs);
+  const out: [number, number, number, number][] = [];
+  for (const [i, [t]] of picked.entries()) {
+    const r = ring(f.bassPower, t);
+    if (!(r.ratio > 0.4) || r.peak < 0.05 * loud) continue;
+    const end = ringEnd(f.bassPower, r, Math.min(t + maxRing, nextJump(f.bassPower, picked, i)));
+    if ((end - t) * hopMs < 140) continue;
+    // The note's pitch once the attack has settled.
+    const hz = [];
+    for (let u = r.peakAt + 2; u <= Math.min(end, r.peakAt + 10); u++) hz.push(f.bassHz[u]!);
+    hz.sort((a, b) => a - b);
+    const pitch = 69 + 12 * Math.log2((hz[hz.length >> 1] || 55) / 440);
+    out.push([t, end, pitch, Math.min(1, Math.sqrt(r.peak / loud))]);
   }
   return out;
 }

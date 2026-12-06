@@ -336,6 +336,12 @@ interface Instruments {
   snare: [string[], string[]];
   /** Hi-hats, in choruses and drops: left and right in turn. */
   hat?: [string[], string[]];
+  /** The bass line, when the song has one: these leave the kick's lights and hold for each note. */
+  bass: string[];
+  /** Added on the bass line's higher notes. */
+  bassHigh: string[];
+  /** Chords from guitars, pianos and horns. */
+  chord: string[];
   /** Melody, lowest to highest: each rung is a set lit together. */
   melody: string[][];
   /** Light bar LED ids, left end to right end, when the car has them. */
@@ -368,7 +374,11 @@ function instruments(profile: VehicleProfile): Instruments {
     const [l, r] = [`left${base}`, `right${base}`];
     return ids.has(l) && ids.has(r) && !grouped(l, r);
   });
+  const chordBase = HAT_CHOICES.find((base) => base !== hatBase && pair(base).length === 2 && !(hatBase && grouped(`left${base}`, `left${hatBase}`)));
   return {
+    bass: cybertruck ? [] : pair('Tail'),
+    bassHigh: only('rearFog'),
+    chord: [...(chordBase ? pair(chordBase) : []), ...only('licensePlate')],
     kick: [...pair('InnerMainBeam'), ...(cybertruck ? [] : pair('Tail'))],
     bigKick: [...pair('OuterMainBeam'), ...only('brakeLights')],
     snare: [only('leftFrontTurn', 'leftRearTurn', 'leftSideRepeater'), only('rightFrontTurn', 'rightRearTurn', 'rightSideRepeater')],
@@ -389,6 +399,8 @@ const NAMES: Record<string, string> = {
   FrontFog: 'fog lights',
   SideMarker: 'side markers',
   Signature: 'signature lights',
+  rearFog: 'rear fog light',
+  licensePlate: 'license plate light',
 };
 
 /** In words: which lights follow which part of the music on this car, for the generate panel. */
@@ -404,6 +416,8 @@ export function musicMap(profile: VehicleProfile): { sound: string; lights: stri
   rows.push({ sound: 'Kick drum', lights: ins.rearBar ? `${list(ins.kick)}, and the rear light bar (wider for harder hits)` : list(ins.kick) });
   rows.push({ sound: 'Snare and claps', lights: `${list(ins.snare[0])}, left and right in turn` });
   if (ins.hat) rows.push({ sound: 'Hi-hats', lights: `${list(ins.hat[0])}, in choruses` });
+  if (ins.bass.length) rows.push({ sound: 'Bass line', lights: `${list([...ins.bass, ...ins.bassHigh])} when the song has a bass line, held as long as each note (the kick then keeps to the front)` });
+  if (ins.chord.length) rows.push({ sound: 'Guitar, piano and horn chords', lights: list(ins.chord) });
   if (ins.frontBar) rows.push({ sound: 'Melody', lights: 'Front light bar: higher notes reach further out, held as long as each note' });
   else if (ins.melody.length > 1) rows.push({ sound: 'Melody', lights: `${list(ins.melody.flat())}: higher notes climb the ladder, held as long as each note` });
   else if (ins.melody.length) rows.push({ sound: 'Melody', lights: `${list(ins.melody[0]!)}, held as long as each note` });
@@ -445,8 +459,18 @@ class Choreographer {
     const ins = instruments(profile);
     if (this.rnd() < 0.5) ins.melody.reverse();
     this.barOutward = this.rnd() < 0.7;
+    // A song with a bass line (a note every other bar or more): the bass takes its lights from the kick.
+    const bass = a.bass ?? [];
+    this.hasBass = ins.bass.length > 0 && bass.length >= Math.max(6, a.downbeats.length / 2);
+    if (this.hasBass) ins.kick = ins.kick.filter((id) => !ins.bass.includes(id));
+    const pitches = bass.map((n) => n.pitch).sort((x, y) => x - y);
+    this.bassMid = ((pitches[Math.floor(pitches.length * 0.1)] ?? 0) + (pitches[Math.floor(pitches.length * 0.9)] ?? 0)) / 2;
     this.ins = ins;
   }
+
+  private readonly hasBass: boolean;
+  /** Halfway up the bass line's range: notes above it add a light. */
+  private readonly bassMid: number;
 
   /** Light bar melody: higher notes further out (or, in some variations, further in). */
   private readonly barOutward: boolean;
@@ -500,6 +524,31 @@ class Choreographer {
   /** Notes of the tune; with drums to follow too, only the clearer ones. */
   private notesIn(s: { startMs: number; endMs: number }, minStrength = 0.2): Note[] {
     return (this.a.notes ?? []).filter((n) => n.startMs >= s.startMs && n.startMs < s.endMs && n.startMs >= this.startMs && n.startMs < this.endMs && n.strength > minStrength);
+  }
+
+  private within<T extends { startMs: number; strength: number }>(xs: T[] | undefined, s: { startMs: number; endMs: number }, minStrength: number): T[] {
+    return (xs ?? []).filter((n) => n.startMs >= s.startMs && n.startMs < s.endMs && n.startMs >= this.startMs && n.startMs < this.endMs && n.strength >= minStrength);
+  }
+
+  /** The bass line: its lights come on with each note and stay for as long as it rings. */
+  private bassLine(s: { startMs: number; endMs: number }, minStrength: number): void {
+    if (!this.hasBass) return;
+    const notes = this.within(this.a.bass, s, minStrength);
+    for (const [i, n] of notes.entries()) {
+      const next = notes[i + 1]?.startMs ?? Infinity;
+      const end = Math.min(Math.max(n.endMs, n.startMs + 120), next - 80, s.endMs);
+      if (end - n.startMs < 80) continue;
+      const ids = n.pitch > this.bassMid ? [...this.ins.bass, ...this.ins.bassHigh] : this.ins.bass;
+      this.light(ids, n.startMs - LEAD_MS, end, true);
+    }
+  }
+
+  /** Chords: a flash for each strum or stab, up to a beat long. */
+  private strums(s: { startMs: number; endMs: number }, minStrength: number): void {
+    if (!this.ins.chord.length) return;
+    for (const c of this.within(this.a.chords, s, minStrength)) {
+      this.light(this.ins.chord, c.startMs - LEAD_MS, Math.min(c.endMs, c.startMs + this.beatMs, s.endMs));
+    }
   }
 
   private planned: Sec[] | undefined;
@@ -622,6 +671,7 @@ class Choreographer {
   private calm(s: Sec): void {
     const notes = this.notesIn(s);
     this.melody(s, notes, true);
+    this.bassLine(s, 0.6);
     for (const k of this.hitsIn(s, 'low', 0.75)) this.light(this.pair('InnerMainBeam'), k.timeMs - LEAD_MS, k.timeMs + this.kickMs(), true);
     // No tune to follow: a slow breath on the first beat of every other bar.
     if (notes.length < this.barsIn(s).length) {
@@ -664,6 +714,8 @@ class Choreographer {
         this.light(this.ins.hat[j++ % 2]!, h.timeMs - LEAD_MS, h.timeMs + Math.min(120, this.beatMs * 0.25));
       }
     }
+    this.bassLine(s, 0.45 - this.busyness * 0.25);
+    if (!smooth) this.strums(s, 0.55 - this.busyness * 0.3);
     this.melody(s, this.notesIn(s, 0.45 - this.busyness * 0.2), smooth);
     if (f.fill !== 'none') this.fills(s, f);
     if (big && party && this.has('leftFrontFog') && !this.ins.hat?.[0].includes('leftFrontFog')) {
@@ -750,6 +802,7 @@ class Choreographer {
       this.light(this.ins.kick, k.timeMs - LEAD_MS, k.timeMs + kickMs, true);
       this.rearBarHit(k.timeMs - LEAD_MS, k.timeMs + kickMs, k.strength);
     }
+    this.bassLine(s, 0.5 - this.busyness * 0.25);
     let j = side;
     for (const sn of this.hitsIn(s, 'mid', 0.6 - this.busyness * 0.3)) this.light(this.ins.snare[j++ % 2]!, sn.timeMs - LEAD_MS, sn.timeMs + Math.min(200, this.beatMs * 0.3));
   }

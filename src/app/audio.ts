@@ -1,9 +1,6 @@
-/** Min/max audio amplitude per 10 ms bucket, for drawing the waveform. */
-export interface Peaks {
-  bucketMs: number;
-  min: Float32Array;
-  max: Float32Array;
-}
+import { bandLevels, type Peaks } from '../core/waveform';
+
+export type { Peaks };
 
 const decoded = new WeakMap<Blob, Promise<AudioBuffer>>();
 
@@ -28,28 +25,11 @@ export async function monoSamples(audio: Blob): Promise<{ samples: Float32Array;
   return { samples, sampleRate: buffer.sampleRate };
 }
 
+/** The waveform's data: bass, mid and high loudness per 10 ms. */
 export async function computePeaks(audio: Blob, bucketMs = 10): Promise<Peaks> {
   const buffer = await decodeAudio(audio);
-  const perBucket = Math.max(1, Math.round((buffer.sampleRate * bucketMs) / 1000));
-  const buckets = Math.ceil(buffer.length / perBucket);
-  const min = new Float32Array(buckets);
-  const max = new Float32Array(buckets);
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
-  for (let b = 0; b < buckets; b++) {
-    let lo = 0;
-    let hi = 0;
-    const end = Math.min(buffer.length, (b + 1) * perBucket);
-    for (let i = b * perBucket; i < end; i++) {
-      let v = 0;
-      for (const c of channels) v += c[i]!;
-      v /= channels.length;
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
-    min[b] = lo;
-    max[b] = hi;
-  }
-  return { bucketMs, min, max };
+  return bandLevels(channels, buffer.sampleRate, bucketMs);
 }
 
 /** A song's length, for starting a blank show that matches it. */
