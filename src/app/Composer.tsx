@@ -200,7 +200,7 @@ interface Props {
   onPartsChange?: (parts: Part[], commit: boolean) => void;
   /** A part kind was dropped on the song. */
   onPlacePart?: (kind: PartKind, atMs: number) => void;
-  onPartChange?: (id: string, patch: Partial<Pick<Part, 'kind' | 'intensity' | 'doors' | 'unlinked'>>) => void;
+  onPartChange?: (id: string, patch: Partial<Pick<Part, 'kind' | 'intensity' | 'doors' | 'unlinked' | 'locked'>>) => void;
   onPartRefresh?: (id: string) => void;
   onPartRemove?: (id: string) => void;
   /** Summary rows only: no channels, no drawing. */
@@ -649,10 +649,23 @@ export function Composer(props: Props) {
         }
         sctx.fillRect(xa + 1, PARTS_Y + 3, 3, PARTS_H - 6);
         const marks = `${part.edited ? ' ✎' : ''}${part.unlinked ? ' ·' : ''}`;
-        const text = fitText(sctx, label.toUpperCase() + marks, xb - xa - 16);
-        if (xb - xa > 34) {
+        // A locked part shows a small padlock before its name.
+        const lockW = part.locked && xb - xa > 22 ? 11 : 0;
+        if (lockW) {
+          const lx = xa + 9;
+          const ly = PARTS_Y + PARTS_H / 2;
+          sctx.fillStyle = '#fff';
+          sctx.strokeStyle = '#fff';
+          sctx.lineWidth = 1.3;
+          sctx.fillRect(lx, ly - 1, 7, 5.5);
+          sctx.beginPath();
+          sctx.arc(lx + 3.5, ly - 1, 2.3, Math.PI, 0);
+          sctx.stroke();
+        }
+        const text = fitText(sctx, label.toUpperCase() + marks, xb - xa - 16 - lockW);
+        if (xb - xa > 34 + lockW) {
           sctx.fillStyle = part.kind === 'dark' ? '#aab1bb' : '#fff';
-          sctx.fillText(text, xa + 10, PARTS_Y + PARTS_H / 2 + 3.5);
+          sctx.fillText(text, xa + 10 + lockW, PARTS_Y + PARTS_H / 2 + 3.5);
         }
       });
       if (!parts.length) {

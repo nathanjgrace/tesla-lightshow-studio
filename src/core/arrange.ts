@@ -6,7 +6,9 @@
 // (so the second chorus looks like the first) unless one is unlinked.
 //
 // A part the user has edited by hand is marked `edited`; regenerating leaves
-// its lights alone until they ask for it.
+// its lights alone until they ask for it. A part can also be locked outright:
+// then its lights survive everything, including another take of its kind and
+// a fresh Auto-generate, until it's unlocked.
 
 import type { Section, SectionKind } from './analysis';
 import { CHANNELS_BY_ID } from './channels';
@@ -44,6 +46,8 @@ export interface Part {
   unlinked?: boolean;
   /** Changed by hand since it was generated. */
   edited?: boolean;
+  /** Locked by the user: nothing regenerates its lights, not even the Auto-generate button, until it's unlocked. */
+  locked?: boolean;
 }
 
 export const PARTS: Record<PartKind, { label: string; hint: string; color: string }> = {
@@ -105,6 +109,8 @@ export function placePart(parts: readonly Part[], kind: PartKind, atMs: number, 
   let out: Part[];
   let id: string;
   if (at - under.startMs < minMs) {
+    // A locked part isn't replaced.
+    if (under.locked) return undefined;
     id = under.id;
     const { edited: _edited, unlinked: _unlinked, ...rest } = under;
     out = parts.map((p) => (p === under ? { ...rest, kind, variation } : p));
@@ -156,7 +162,7 @@ const darkPart = (startMs: number, endMs: number): Part => ({ id: newPartId(), k
  */
 export function removePart(parts: readonly Part[], id: string): Part[] {
   const i = parts.findIndex((p) => p.id === id);
-  if (i < 0) return [...parts];
+  if (i < 0 || parts[i]!.locked) return [...parts];
   const gone = parts[i]!;
   if (gone.kind !== 'dark') return mergeDark(parts.map((p) => (p === gone ? darkPart(gone.startMs, gone.endMs) : p)));
   if (parts.length < 2) return [...parts];
@@ -171,6 +177,9 @@ export function clearParts(startMs: number, endMs: number): Part[] {
   return [darkPart(startMs, endMs)];
 }
 
+/** Parts whose lights must survive a regeneration: edited by hand, or locked. */
+export const isKept = (p: Part) => !!p.edited || !!p.locked;
+
 /** Nothing has been arranged: the whole stretch is dark. */
 export const isCleared = (parts: readonly Part[]) => parts.every((p) => p.kind === 'dark');
 
@@ -183,6 +192,8 @@ export function reviveParts(parts: readonly Part[]): Part[] {
 export function updatePart(parts: readonly Part[], id: string, patch: Partial<Omit<Part, 'id' | 'startMs' | 'endMs'>>): Part[] {
   return parts.map((p) => {
     if (p.id !== id) return p;
+    // A locked part only takes being unlocked.
+    if (p.locked && patch.locked !== false) return p;
     const next: Part = { ...p, ...patch };
     if (patch.kind && patch.kind !== p.kind) {
       next.variation = sharedVariation(parts, patch.kind);
@@ -193,21 +204,22 @@ export function updatePart(parts: readonly Part[], id: string, patch: Partial<Om
       delete next.unlinked;
       next.variation = sharedVariation(parts.filter((q) => q.id !== id), next.kind);
     }
-    for (const key of ['intensity', 'doors', 'edited', 'unlinked'] as const) if (next[key] === undefined) delete next[key];
+    for (const key of ['intensity', 'doors', 'edited', 'unlinked', 'locked'] as const) if (next[key] === undefined || (key === 'locked' && !next.locked)) delete next[key];
     return next;
   });
 }
 
 /**
  * Another take: a new variation for this part, and for every part of its kind
- * that shares one with it. Edited parts among them are generated afresh.
+ * that shares one with it. Edited parts among them are generated afresh;
+ * locked ones are left as they are.
  */
 export function refreshPart(parts: readonly Part[], id: string): Part[] {
   const target = parts.find((p) => p.id === id);
-  if (!target) return [...parts];
+  if (!target || target.locked) return [...parts];
   const variation = Math.max(...parts.map((p) => p.variation)) + 1;
   return parts.map((p) => {
-    if (p.id !== id && (target.unlinked || p.unlinked || p.kind !== target.kind)) return p;
+    if (p.locked || (p.id !== id && (target.unlinked || p.unlinked || p.kind !== target.kind))) return p;
     const { edited: _edited, ...rest } = p;
     return { ...rest, variation };
   });
@@ -246,7 +258,7 @@ export function changedSpans(before: readonly Effect[], after: readonly Effect[]
 const isClosure = (e: Effect) => CHANNELS_BY_ID.get(e.channel)?.kind === 'closure';
 
 /**
- * A freshly generated show with the user's hand-edited parts kept: inside
+ * A freshly generated show with the user's hand-edited and locked parts kept: inside
  * those parts the lights come from `old`, everywhere else from `fresh`.
  * Doors and other closures are planned across the whole show, so they come
  * from one or the other entirely (`keepClosures`).
@@ -255,7 +267,7 @@ export function keepEdited(parts: readonly Part[], old: readonly Effect[], fresh
   // Edited parts side by side count as one stretch, so effects that cross between them stay whole.
   const kept: { startMs: number; endMs: number }[] = [];
   for (const p of parts) {
-    if (!p.edited) continue;
+    if (!p.edited && !p.locked) continue;
     const last = kept[kept.length - 1];
     if (last && last.endMs >= p.startMs) last.endMs = Math.max(last.endMs, p.endMs);
     else kept.push({ startMs: p.startMs, endMs: p.endMs });

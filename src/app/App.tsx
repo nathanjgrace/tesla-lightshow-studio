@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DEMO_DURATION_MS, demoProject } from '../core/demo';
 import { showFileName } from '../core/export';
 import { readFseq } from '../core/fseq';
-import { changedSpans, clearParts, fitParts, isCleared, keepEdited, markEdited, partsFromSections, placePart, PARTS, refreshPart, removePart, reviveParts, updatePart, type Part, type PartKind } from '../core/arrange';
+import { changedSpans, clearParts, fitParts, isCleared, isKept, keepEdited, markEdited, partsFromSections, placePart, PARTS, refreshPart, removePart, reviveParts, updatePart, type Part, type PartKind } from '../core/arrange';
 import { CHANNELS_BY_ID } from '../core/channels';
 import { generateShow, planSections, type GenerateOptions } from '../core/generate';
 import {
@@ -668,7 +668,8 @@ export function App() {
         inside.push(e.startMs >= startMs && e.endMs <= endMs ? e : { ...e, startMs: Math.max(e.startMs, startMs), endMs: Math.min(e.endMs, endMs) });
       }
       const clipped = next.filter((p) => p.endMs > startMs && p.startMs < endMs).map((p) => ({ ...p, startMs: Math.max(p.startMs, startMs), endMs: Math.min(p.endMs, endMs) }));
-      const merged = all ? fresh : keepEdited(clipped, inside, fresh, keepDoors);
+      // Locked parts keep their lights even when everything else starts over.
+      const merged = all && !next.some((p) => p.locked) ? fresh : keepEdited(clipped, inside, fresh, keepDoors);
       // Nothing to regenerate (every part is hand-made): only the arrangement changes.
       const original = new Set<Effect>(project.effects);
       if (!all && outside.length + merged.length === project.effects.length && [...outside, ...merged].every((e) => original.has(e))) {
@@ -741,7 +742,8 @@ export function App() {
     (id: string, confirmed = false) => {
       const target = parts?.find((p) => p.id === id);
       if (!parts || !target) return;
-      const affected = parts.filter((p) => p.id === id || (!target.unlinked && !p.unlinked && p.kind === target.kind));
+      if (target.locked) return;
+      const affected = parts.filter((p) => !p.locked && (p.id === id || (!target.unlinked && !p.unlinked && p.kind === target.kind)));
       if (!confirmed && affected.some((p) => p.edited)) return setModal({ kind: 'refresh', id });
       changeParts(refreshPart(parts, id), true);
     },
@@ -753,7 +755,7 @@ export function App() {
     (action: 'clear' | 'detect', confirmed = false) => {
       const project = editor.project;
       if (!parts || !project) return;
-      if (!confirmed && parts.some((p) => p.edited)) return setModal({ kind: 'rearrange', action });
+      if (!confirmed && parts.some(isKept)) return setModal({ kind: 'rearrange', action });
       const total = project.frameCount * project.stepTimeMs;
       if (action === 'clear') changeParts(clearParts(0, total));
       else if (analysis.status === 'ready') changeParts(fitParts(partsFromSections(planSections(analysis.analysis, 0, analysis.analysis.durationMs)), 0, total));
@@ -1348,7 +1350,15 @@ export function App() {
                 {...(parts ? { parts } : {})}
                 onPartsChange={(next, commit) => (commit ? changeParts(next) : setParts(next))}
                 onPlacePart={(kind, atMs) => placeAt(kind, atMs)}
-                onPartChange={(id, patch) => parts && changeParts(updatePart(parts, id, patch))}
+                onPartChange={(id, patch) => {
+                  if (!parts) return;
+                  const next = updatePart(parts, id, patch);
+                  if (!('locked' in patch)) return changeParts(next);
+                  // Locking changes no lights: nothing to regenerate, and undo keeps the lock.
+                  setParts(next);
+                  const effects = editor.project?.effects;
+                  if (effects && generatedStates.current.get(effects) !== 'opened') generatedStates.current.set(effects, next);
+                }}
                 onPartRefresh={(id) => refresh(id)}
                 onPartRemove={(id) => parts && changeParts(removePart(parts, id))}
               />
@@ -1453,7 +1463,7 @@ export function App() {
           title={modal.action === 'clear' ? 'Clear every part?' : 'Start over from the song?'}
           message={
             <>
-              Some parts were edited by hand. {modal.action === 'clear' ? 'Clearing turns their lights off too.' : 'Starting over replaces those edits with freshly generated lights.'} {MOD_KEY} Z brings them back.
+              Some parts were edited by hand or locked. {modal.action === 'clear' ? 'Clearing turns their lights off too.' : 'Starting over replaces them with freshly generated lights.'} {MOD_KEY} Z brings them back.
             </>
           }
           confirm={modal.action === 'clear' ? 'Clear' : 'Start over'}

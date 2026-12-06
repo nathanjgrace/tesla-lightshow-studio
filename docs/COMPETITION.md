@@ -31,7 +31,7 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song, press one button, and the show plays; export comes with the USB steps. No account, no install, no paywall in the way.
 9. **Your shows stay with you.** Every show is saved in the browser as you work (music included) and listed on the start screen: rename, duplicate, delete, reopen. Nothing is uploaded.
 
-10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and eight more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Rivals offer one "generate" button and a full manual editor, with nothing in between. (December 2026: some now detect sections internally, but none puts them in the user's hands; see the end.)
+10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and eight more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Lock the parts you love and regenerate the rest. Rivals offer one "generate" button and a full manual editor, with nothing in between. (December 2026: some now detect sections internally, but none puts them in the user's hands; see the end.)
 
 ## Must match (or beat)
 
@@ -132,9 +132,9 @@ What this means:
 - **Watch LightCue most closely.** Open source, every model, an API. If its timeline ships with section locking, the gap narrows to our editing depth, car-accurate preview and closure safety.
 
 Ideas this suggests (not built):
-- **Lock a part** (a padlock, without needing a hand edit), since LightCue has named it.
+- ~~Lock a part~~ **Built (2026-12-06):** a padlock on each part's card; a locked part survives even a full Auto-generate.
 - **A mood word per part** on top of the kind (for example calm, punchy, wild), or simply clearer names for the three intensity levels.
 - **Share an arrangement** as a link or small file: the parts and settings without the music, so a friend with the same song gets the same show.
-- **Say it on the start screen**: "Shape the show part by part" with a five-second clip of a part being dragged, since rivals can't show that.
+- ~~Say it on the start screen~~ **Built (2026-12-06):** "Shape the show part by part", a six-second looping animation of a Drop being dragged onto a song (drawn in CSS, no video file), shown to first-time visitors.
 
 Sources: [LightCue README](https://github.com/wmorrill3/lightcue), [LightShowGen](https://www.lightshowgen.com/), [LightShowGen interior themes](https://www.lightshowgen.com/interior/), [Cybertruck Owners Club thread](https://www.cybertruckownersclub.com/forum/threads/generate-free-cybertruck-specific-light-shows-from-any-song-full-200-channel-shows-light-bars-offroad-bar-interior-lighting.65623/), [Keep Blinking](https://keepblinking.com/), [Keep Blinking Juniper page](https://keepblinking.com/model-y-juniper-light-show/), [LightMyTesla](https://lightmytesla.com/), [LightMyTesla generator post](https://lightmytesla.com/blog/tesla-light-show-generator), [LightMyTesla 2026 comparison](https://lightmytesla.com/blog/best-tesla-light-shows-2026), [TLGen](https://apps.apple.com/us/app/tlgen-lightshow-gen-for-tesla/id6759994689), [Chade Sheppard's guide](https://chadesheppard.com/tesla-light-show).

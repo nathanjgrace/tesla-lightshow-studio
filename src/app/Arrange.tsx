@@ -2,7 +2,7 @@
 // card for one part (kind, intensity, doors, another take), and the switch
 // between the simple and detailed views.
 
-import { Eraser, Link2, PencilLine, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
+import { Eraser, Link2, Lock, LockOpen, PencilLine, RefreshCw, Trash2, Wand2, X } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { PART_KINDS, PARTS, type Part, type PartKind, type PartLevel } from '../core/arrange';
 import { formatTime } from '../core/validate';
@@ -162,7 +162,7 @@ interface CardProps {
   hasDoors: boolean;
   canRemove: boolean;
   style: React.CSSProperties;
-  onChange: (patch: Partial<Pick<Part, 'kind' | 'intensity' | 'doors' | 'unlinked'>>) => void;
+  onChange: (patch: Partial<Pick<Part, 'kind' | 'intensity' | 'doors' | 'unlinked' | 'locked'>>) => void;
   onRefresh: () => void;
   onRemove: () => void;
   onClose: () => void;
@@ -182,13 +182,28 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
         <span className="muted">
           {formatTime(part.startMs).replace(/\.\d$/, '')} – {formatTime(part.endMs).replace(/\.\d$/, '')}
         </span>
+        <button
+          className={`icon part-lock${part.locked ? ' on' : ''}`}
+          onClick={() => onChange({ locked: !part.locked })}
+          aria-pressed={!!part.locked}
+          aria-label={part.locked ? 'Unlock this part' : 'Lock this part'}
+          data-tip={part.locked ? 'Locked: nothing regenerates this part. Click to unlock' : 'Lock: keep this part exactly as it is, whatever else is regenerated'}
+        >
+          {part.locked ? <Lock size={15} /> : <LockOpen size={15} />}
+        </button>
         <button className="icon" onClick={onClose} aria-label="Close">
           <X size={15} />
         </button>
       </div>
       <p className="part-card-hint">{info.hint}.</p>
 
-      {part.edited && (
+      {part.locked && (
+        <p className="part-card-note">
+          <Lock size={14} />
+          <span>Locked. Its lights stay exactly as they are, even when you auto-generate the whole show again. Unlock it to change it.{hasDoors ? ' Doors and windows are still planned across the whole show.' : ''}</span>
+        </p>
+      )}
+      {part.edited && !part.locked && (
         <p className="part-card-note">
           <PencilLine size={14} />
           <span>You edited this part by hand, so regenerating leaves its lights alone. “Try another” starts it over.</span>
@@ -205,6 +220,7 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
             className={`part-chip${part.kind === kind ? ' on' : ''}`}
             style={{ '--part': PARTS[kind].color } as React.CSSProperties}
             onClick={() => part.kind !== kind && onChange({ kind })}
+            disabled={!!part.locked}
             data-tip={PARTS[kind].hint}
           >
             <span className="part-dot" />
@@ -220,7 +236,7 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
             {LEVELS.map((l) => {
               const on = (part.intensity ?? 'medium') === l.id;
               return (
-                <button key={l.id} role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => onChange({ intensity: l.id === 'medium' ? undefined : l.id })}>
+                <button key={l.id} role="radio" aria-checked={on} className={on ? 'on' : ''} disabled={!!part.locked} onClick={() => onChange({ intensity: l.id === 'medium' ? undefined : l.id })}>
                   {l.label}
                 </button>
               );
@@ -231,13 +247,13 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
 
       {hasDoors && (
         <label className="part-check">
-          <input type="checkbox" checked={part.doors !== false} onChange={(e) => onChange({ doors: e.target.checked ? undefined : false })} />
+          <input type="checkbox" checked={part.doors !== false} disabled={!!part.locked} onChange={(e) => onChange({ doors: e.target.checked ? undefined : false })} />
           <span>Doors and windows may move here</span>
         </label>
       )}
       {hasSiblings && (
         <label className="part-check" data-tip={`On: every ${info.label.toLowerCase()} is choreographed the same way. Off: this one gets its own take`}>
-          <input type="checkbox" checked={!part.unlinked} onChange={(e) => onChange({ unlinked: !e.target.checked })} />
+          <input type="checkbox" checked={!part.unlinked} disabled={!!part.locked} onChange={(e) => onChange({ unlinked: !e.target.checked })} />
           <span>
             <Link2 size={13} /> Match the other {plural}
           </span>
@@ -246,11 +262,11 @@ export function PartCard({ part, hasSiblings, hasDoors, canRemove, style, onChan
 
       <div className="part-card-actions">
         {part.kind !== 'dark' && (
-          <button onClick={onRefresh} data-tip={hasSiblings && !part.unlinked ? `Another take on every ${info.label.toLowerCase()}` : 'Another take on this part'}>
+          <button onClick={onRefresh} disabled={!!part.locked} data-tip={hasSiblings && !part.unlinked ? `Another take on every ${info.label.toLowerCase()}` : 'Another take on this part'}>
             <RefreshCw size={14} /> Try another
           </button>
         )}
-        <button className="quiet-danger" onClick={onRemove} disabled={!canRemove} data-tip={part.kind === 'dark' ? 'Close this gap: the part before it carries on' : 'Remove: leaves darkness here until you place another part'}>
+        <button className="quiet-danger" onClick={onRemove} disabled={!canRemove || !!part.locked} data-tip={part.kind === 'dark' ? 'Close this gap: the part before it carries on' : 'Remove: leaves darkness here until you place another part'}>
           <Trash2 size={14} /> {part.kind === 'dark' ? 'Close gap' : 'Remove'}
         </button>
       </div>

@@ -86,6 +86,28 @@ describe('arrangement', () => {
     expect(placePart(all, 'chorus', 20000)!.parts.map((p) => [p.kind, p.startMs, p.endMs])).toEqual([['dark', 0, 20000], ['chorus', 20000, 80000]]);
   });
 
+  it('leaves a locked part alone until it is unlocked', () => {
+    const locked = updatePart(song(), 'b', { locked: true });
+    expect(locked[1]).toMatchObject({ id: 'b', locked: true });
+    // No new kind, no removal, no other take, no replacement dropped on its start.
+    expect(updatePart(locked, 'b', { kind: 'chorus', intensity: 'high' })[1]).toEqual(locked[1]);
+    expect(removePart(locked, 'b')).toEqual(locked);
+    expect(refreshPart(locked, 'b')).toEqual(locked);
+    expect(placePart(locked, 'bridge', 16000)).toBeUndefined();
+    // Another take of the other verse leaves the locked one on its variation.
+    expect(refreshPart(locked, 'd').filter((p) => p.kind === 'verse').map((p) => p.variation)).toEqual([1, 2]);
+    const open = updatePart(locked, 'b', { locked: false });
+    expect(open[1]).not.toHaveProperty('locked');
+    expect(updatePart(open, 'b', { kind: 'chorus' })[1]!.kind).toBe('chorus');
+  });
+
+  it('keeps the lights of a locked part when the show regenerates', () => {
+    const parts = [part('a', 'verse', 0, 1000, { locked: true }), part('b', 'chorus', 1000, 2000)];
+    const old = [fx('o1', 'leftTail', 200, 400), fx('o2', 'leftTail', 1200, 1400)];
+    const fresh = [fx('n1', 'rightTail', 300, 500), fx('n2', 'rightTail', 1500, 1700)];
+    expect(keepEdited(parts, old, fresh).map((e) => e.id)).toEqual(['o1', 'n2']);
+  });
+
   it('turns kinds that no longer exist into minimal', () => {
     const old = [{ ...song()[0]!, kind: 'hits' }] as unknown as Part[];
     expect(reviveParts(old)[0]!.kind).toBe('minimal');

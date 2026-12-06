@@ -4211,3 +4211,265 @@ button.part-chip {
 .composer-tools > .tool-group {
   flex: none;
 }
+
+button.part-lock.on {
+  color: var(--accent, #e82127);
+  background: color-mix(in srgb, var(--accent, #e82127) 16%, transparent);
+}
+
+.part-kinds .part-chip:disabled,
+.part-card .segmented button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------- Start screen: the parts demo (a six-second loop) ---------- */
+
+.parts-demo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pd-text h2 {
+  margin-bottom: 6px;
+}
+
+.pd-text p {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.pd-stage {
+  --pd-loop: 6.5s;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  background: rgb(255 255 255 / 0.025);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  user-select: none;
+}
+
+.pd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pd-chip {
+  --part: #888;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--part) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--part) 38%, transparent);
+  border-radius: 999px;
+}
+
+.pd-chip i {
+  width: 7px;
+  height: 7px;
+  background: var(--part);
+  border-radius: 50%;
+}
+
+.pd-source {
+  animation: pd-source var(--pd-loop) infinite;
+}
+
+.pd-song {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pd-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+}
+
+.pd-wave i {
+  flex: 1;
+  min-width: 1px;
+  background: #4f7de6;
+  border-radius: 1px;
+  opacity: 0.85;
+}
+
+.pd-strip {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 22px;
+}
+
+.pd-strip span {
+  --part: #888;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding-left: 9px;
+  overflow: hidden;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--part) 32%, #14171c);
+  border-left: 3px solid var(--part);
+  border-radius: 5px;
+}
+
+.pd-strip .pd-new {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--part) 45%, #14171c);
+  box-shadow: 0 0 0 2px #0f1114;
+  transform-origin: left center;
+  animation: pd-new var(--pd-loop) infinite;
+}
+
+/* The lights under the song: a steady pattern, busier under the new part. */
+.pd-lights {
+  position: relative;
+  height: 20px;
+  background: repeating-linear-gradient(90deg, #d9c48a 0 3px, transparent 3px 13px);
+  border-radius: 3px;
+  opacity: 0.8;
+}
+
+.pd-lights-new {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background:
+    repeating-linear-gradient(90deg, #ff5a5f 0 3px, transparent 3px 6px),
+    #0f1114;
+  animation: pd-lights var(--pd-loop) infinite;
+}
+
+.pd-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: flex-end;
+  pointer-events: none;
+  animation: pd-drag var(--pd-loop) infinite cubic-bezier(0.45, 0, 0.2, 1);
+}
+
+.pd-drag .pd-chip {
+  color: #fff;
+  background: color-mix(in srgb, var(--part) 55%, #14171c);
+  border-color: var(--part);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.5);
+}
+
+.pd-drag svg {
+  margin: 0 0 -9px -12px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7));
+}
+
+/* The loop: rest, drag from the palette to the song, let go, the part and its lights appear, hold, reset. */
+@keyframes pd-drag {
+  0%,
+  8% {
+    opacity: 0;
+    transform: translate(268px, -40px);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(268px, -40px);
+  }
+  40%,
+  46% {
+    opacity: 1;
+    transform: translate(max(120px, 44cqw), 47px);
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translate(max(120px, 44cqw), 47px);
+  }
+}
+
+@keyframes pd-source {
+  0%,
+  8%,
+  20%,
+  100% {
+    box-shadow: none;
+  }
+  12% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--part) 45%, transparent);
+  }
+}
+
+@keyframes pd-new {
+  0%,
+  45% {
+    opacity: 0;
+    transform: scaleX(0.2);
+  }
+  52%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes pd-lights {
+  0%,
+  52% {
+    opacity: 0;
+  }
+  60%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.pd-song {
+  container-type: inline-size;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pd-drag,
+  .pd-source {
+    animation: none;
+    opacity: 0;
+  }
+
+  .pd-source {
+    opacity: 1;
+  }
+
+  .pd-strip .pd-new,
+  .pd-lights-new {
+    animation: none;
+  }
+}

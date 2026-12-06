@@ -5,6 +5,7 @@
 import { ArrowRight, AudioLines, Copy, FolderOpen, Music, Pencil, Search, Sparkles, Trash2, Upload, Usb } from 'lucide-react';
 import { formatLength } from '../core/songSearch';
 import { LIBRARY, type LibraryShow } from '../library/catalog';
+import { PartsDemo } from './PartsDemo';
 import { ago, type ShowMeta } from './shows';
 import { Artwork, MOD_KEY } from './SongSearch';
 
@@ -111,6 +112,8 @@ export function Home(p: Props) {
             </li>
           </ol>
         )}
+
+        {!returning && <PartsDemo />}
 
         <section className="home-section">
           <h2>{returning ? 'Tesla’s example shows' : 'Or explore one of Tesla’s own shows'}</h2>
