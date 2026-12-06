@@ -113,10 +113,10 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   if (closed) {
     // The card's button is disabled until the clip has been analysed.
     const analyzed = await page
-      .waitForSelector('.quickstart .primary:not([disabled])', { timeout: 60000 })
+      .waitForSelector('.quickstart-suggest:not([disabled])', { timeout: 60000 })
       .then(() => true, () => false);
     check(analyzed, 'analyzes the clip');
-    await page.click('.quickstart .primary');
+    await page.click('.quickstart-suggest');
     const toast = await page.waitForSelector('.toast', { timeout: 15000 }).then((t) => t.textContent(), () => null);
     check(/[\d,]+ effects for the/.test(toast ?? ''), `auto-generates a show (“${toast?.trim().slice(0, 60)}”)`);
   }

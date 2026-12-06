@@ -590,13 +590,15 @@ export function App() {
     [editor, selectedEffects, song, durationMs],
   );
 
-  // The first arrangement comes from the song. A show that already has
-  // effects wasn't built from it, so all of it counts as made by hand.
+  // A show that already has effects gets the parts found in its song, all
+  // counted as made by hand (it wasn't built from them).
   useEffect(() => {
     const project = editor.project;
     if (parts || !doc || !project || analysis.status !== 'ready') return;
     const a = analysis.analysis;
     const total = project.frameCount * project.stepTimeMs;
+    // An empty show starts with no parts: naming them is the user's call (or one click on "suggest").
+    if (!project.effects.length && !legacyDrops.current) return setParts(clearParts(0, total));
     let first = fitParts(partsFromSections(planSections(a, 0, a.durationMs, legacyDrops.current)), 0, total);
     if (project.effects.length) {
       first = first.map((p) => ({ ...p, edited: true }));
@@ -693,24 +695,25 @@ export function App() {
   /** The whole show again, from the Auto-generate button (hand edits included). */
   const generate = useCallback(
     (options: GenerateOptions, first = false) => {
-      if (!parts) return;
-      const count = runGenerate(parts, options, true);
-      if (!count && analysis.status !== 'ready') return;
+      const project = editor.project;
+      if (!parts || !project || analysis.status !== 'ready') return;
+      // Nothing arranged yet: start from the parts found in the song.
+      const a = analysis.analysis;
+      const plan = isCleared(parts) ? fitParts(partsFromSections(planSections(a, 0, a.durationMs)), 0, project.frameCount * project.stepTimeMs) : parts;
+      const count = runGenerate(plan, options, true);
       playback.seek(range.startMs);
       const car = vehicle.name.replace(/ \d{4}.*/, '');
       if (first) {
-        // The moment it comes alive: play it straight away.
-        playback.play();
         setToast({
           tone: 'good',
-          message: `Your show is ready: ${count.toLocaleString()} effects for the ${car}. Drag parts onto the song to reshape it, or take it to the car.`,
+          message: `Your show is ready: ${count.toLocaleString()} effects for the ${car}. Press play to watch it, drag parts onto the song to reshape it, or take it to the car.`,
           action: { label: 'Export', onSelect: () => setModal({ kind: 'export' }) },
         });
       } else {
         setToast({ message: `Generated ${count.toLocaleString()} effects for the ${car}. Press play to watch; ${MOD_KEY} Z brings the old version back.` });
       }
     },
-    [parts, runGenerate, analysis.status, playback, range.startMs, vehicle],
+    [parts, editor.project, runGenerate, analysis, playback, range.startMs, vehicle],
   );
 
   /** A change to the arrangement: regenerates the lights unless auto-regenerate is off. */
@@ -1024,7 +1027,8 @@ export function App() {
                 sections={[
                   {
                     items: [
-                      { id: 'find', label: 'New show from a song…', hint: 'Search by name, or use a file you have', icon: <Search size={15} />, keys: `${MOD_KEY} K`, onSelect: findSong },
+                      { id: 'find', label: 'New show: search for a song…', hint: 'Find it by name and hear a preview', icon: <Search size={15} />, keys: `${MOD_KEY} K`, onSelect: findSong },
+                      { id: 'file', label: 'New show: choose a song file…', hint: 'An MP3, WAV, M4A or FLAC on this computer', icon: <Music size={15} />, onSelect: () => songInput.current?.click() },
                       { id: 'open', label: 'Open a show file…', hint: '.fseq with its music, or a .zip', icon: <FolderOpen size={15} />, onSelect: () => openInput.current?.click() },
                       { id: 'home', label: 'All your shows', icon: <HomeIcon size={15} />, onSelect: goHome },
                     ],
@@ -1369,8 +1373,12 @@ export function App() {
                     state={analysis}
                     vehicle={vehicle}
                     onVehicle={(id) => chooseVehicle(VEHICLES_BY_ID.get(id)!)}
+                    onArrange={() => setByHand(doc.key)}
                     onGenerate={(o) => generate(o, true)}
-                    onDismiss={() => setByHand(doc.key)}
+                    onDismiss={() => {
+                      setByHand(doc.key);
+                      changeView('detailed');
+                    }}
                   />
                 </div>
               )}

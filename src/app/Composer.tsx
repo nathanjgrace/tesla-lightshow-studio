@@ -34,7 +34,7 @@ const GROUP_H = 26;
 /** Closure rows are taller: they show how far open the closure is and take a target height for moves. */
 const CLOSURE_H = 36;
 /** The arrangement: the song's parts, under the waveform. */
-const PARTS_H = 24;
+const PARTS_H = 44;
 const PARTS_Y = RULER_H + WAVE_H;
 const HEADER_H = RULER_H + WAVE_H + PARTS_H;
 /** Summary rows in the simple view. */
@@ -622,10 +622,14 @@ export function Composer(props: Props) {
         }
       }
       // The arrangement: each part as a block under the waveform, with a line up through the music where it starts.
-      sctx.fillStyle = '#0b0d10';
+      // It's the main thing to work with in Auto view, so it's the boldest band on the timeline.
+      sctx.fillStyle = '#0d1014';
       sctx.fillRect(LABEL_W, PARTS_Y, width - LABEL_W, PARTS_H);
       const parts = d().parts ?? [];
-      sctx.font = '650 10px Inter Variable, system-ui, sans-serif';
+      const top = PARTS_Y + 4;
+      const bh = PARTS_H - 8;
+      const brief = (ms: number) => formatTime(ms).replace(/\.\d$/, '');
+      const empty = parts.length > 0 && parts.every((p) => p.kind === 'dark');
       parts.forEach((part, i) => {
         if (part.endMs < t0 || part.startMs > t1) return;
         const xa = Math.max(LABEL_W, xOf(part.startMs));
@@ -633,52 +637,100 @@ export function Composer(props: Props) {
         if (xb - xa < 4) return;
         const { color, label } = PARTS[part.kind];
         const open = cardId.current === part.id;
-        sctx.fillStyle = color;
+        const dark = part.kind === 'dark';
         if (i > 0 && xOf(part.startMs) >= LABEL_W) {
+          sctx.fillStyle = color;
           sctx.globalAlpha = 0.55;
           sctx.fillRect(Math.round(xa), RULER_H, 1, WAVE_H);
+          sctx.globalAlpha = 1;
         }
-        sctx.globalAlpha = part.kind === 'dark' ? 0.5 : open ? 0.5 : 0.3;
-        roundRect(sctx, xa + 1, PARTS_Y + 3, xb - xa - 2, PARTS_H - 6, 5);
-        sctx.fill();
-        sctx.globalAlpha = 1;
-        if (open) {
-          sctx.strokeStyle = '#fff';
-          sctx.lineWidth = 1.5;
+        roundRect(sctx, xa + 1, top, xb - xa - 2, bh, 7);
+        if (dark) {
+          // Nothing here yet: an empty slot, not a block.
+          sctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+          sctx.fill();
+          sctx.setLineDash([5, 4]);
+          sctx.strokeStyle = open ? '#fff' : 'rgba(255, 255, 255, 0.22)';
+          sctx.lineWidth = 1;
           sctx.stroke();
+          sctx.setLineDash([]);
+        } else {
+          const grad = sctx.createLinearGradient(0, top, 0, top + bh);
+          grad.addColorStop(0, color);
+          grad.addColorStop(1, color);
+          sctx.fillStyle = grad;
+          sctx.globalAlpha = open ? 0.95 : 0.72;
+          sctx.fill();
+          sctx.globalAlpha = 1;
+          // A lighter top edge, so each block reads as a raised tile.
+          sctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+          sctx.fillRect(xa + 6, top + 1, Math.max(0, xb - xa - 12), 1);
+          if (open) {
+            sctx.strokeStyle = '#fff';
+            sctx.lineWidth = 2;
+            sctx.stroke();
+          }
         }
-        sctx.fillRect(xa + 1, PARTS_Y + 3, 3, PARTS_H - 6);
+        if (empty) return;
         const marks = `${part.edited ? ' ✎' : ''}${part.unlinked ? ' ·' : ''}`;
         // A locked part shows a small padlock before its name.
-        const lockW = part.locked && xb - xa > 22 ? 11 : 0;
+        const lockW = part.locked && xb - xa > 26 ? 13 : 0;
+        const two = xb - xa > 64;
+        const nameY = top + (two ? bh / 2 - 2 : bh / 2 + 4.5);
         if (lockW) {
-          const lx = xa + 9;
-          const ly = PARTS_Y + PARTS_H / 2;
+          const lx = xa + 11;
+          const ly = nameY - 4;
           sctx.fillStyle = '#fff';
           sctx.strokeStyle = '#fff';
-          sctx.lineWidth = 1.3;
-          sctx.fillRect(lx, ly - 1, 7, 5.5);
+          sctx.lineWidth = 1.4;
+          sctx.fillRect(lx, ly - 1, 8, 6);
           sctx.beginPath();
-          sctx.arc(lx + 3.5, ly - 1, 2.3, Math.PI, 0);
+          sctx.arc(lx + 4, ly - 1, 2.6, Math.PI, 0);
           sctx.stroke();
         }
-        const text = fitText(sctx, label.toUpperCase() + marks, xb - xa - 16 - lockW);
-        if (xb - xa > 34 + lockW) {
-          sctx.fillStyle = part.kind === 'dark' ? '#aab1bb' : '#fff';
-          sctx.fillText(text, xa + 10 + lockW, PARTS_Y + PARTS_H / 2 + 3.5);
+        if (xb - xa <= 30 + lockW) return;
+        sctx.font = '700 12.5px Inter Variable, system-ui, sans-serif';
+        sctx.fillStyle = dark ? '#8d95a1' : '#fff';
+        if (!dark) {
+          sctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+          sctx.shadowBlur = 3;
         }
+        sctx.fillText(fitText(sctx, (dark ? 'Dark' : label) + marks, xb - xa - 20 - lockW), xa + 11 + lockW, nameY);
+        if (two) {
+          sctx.font = '500 10px Inter Variable, system-ui, sans-serif';
+          sctx.fillStyle = dark ? '#6c737e' : 'rgba(255, 255, 255, 0.8)';
+          sctx.fillText(fitText(sctx, `${brief(part.startMs)} – ${brief(part.endMs)}`, xb - xa - 20), xa + 11, nameY + 14);
+        }
+        sctx.shadowBlur = 0;
       });
-      if (!parts.length) {
-        sctx.fillStyle = C.labelDim;
-        sctx.font = '11px Inter Variable, system-ui, sans-serif';
-        sctx.fillText(peaks ? (a ? '' : 'Listening to the song to find its parts…') : 'Add a song to arrange the show in parts', LABEL_W + 10, PARTS_Y + PARTS_H / 2 + 4);
+      const note = !parts.length
+        ? peaks
+          ? a
+            ? ''
+            : 'Listening to the song…'
+          : 'Add a song to arrange the show in parts'
+        : empty
+          ? d().onPlacePart
+            ? 'Drag a part here to start your show: an Intro, a Verse, a Drop…'
+            : ''
+          : '';
+      if (note) {
+        sctx.fillStyle = empty ? '#c7cdd6' : C.labelDim;
+        sctx.font = `${empty ? '550 12.5px' : '11px'} Inter Variable, system-ui, sans-serif`;
+        sctx.fillText(fitText(sctx, note, width - LABEL_W - 32), LABEL_W + 16, PARTS_Y + PARTS_H / 2 + 4);
       }
       sctx.fillStyle = '#0b0d10';
       sctx.fillRect(0, 0, LABEL_W, HEADER_H);
       sctx.fillStyle = C.labelDim;
       sctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
       sctx.fillText(peaks ? 'MUSIC' : 'MUSIC (NONE)', 14, RULER_H + WAVE_H / 2 + 4);
-      sctx.fillText('PARTS', 14, PARTS_Y + PARTS_H / 2 + 4);
+      // The parts get the label column's one bright heading.
+      sctx.fillStyle = '#fff';
+      sctx.font = '700 12px Inter Variable, system-ui, sans-serif';
+      sctx.fillText('PARTS', 14, PARTS_Y + PARTS_H / 2 - 1);
+      sctx.fillStyle = C.labelDim;
+      sctx.font = '10px Inter Variable, system-ui, sans-serif';
+      sctx.fillText(d().onPlacePart ? 'drag, stretch, click' : '', 14, PARTS_Y + PARTS_H / 2 + 13);
       if (a?.bpm) {
         sctx.font = '10px Inter Variable, system-ui, sans-serif';
         sctx.fillText(`${Math.round(a.bpm)} BPM`, 14, RULER_H + WAVE_H / 2 + 18);

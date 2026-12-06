@@ -1,7 +1,7 @@
-// The first thing in a new, empty show: one card that turns the song into a
-// show. Car, style, go. Everything stays editable afterwards.
+// The first thing in a new, empty show: car and style, then either arrange
+// the song in parts yourself or have the parts suggested and generated.
 
-import { LoaderCircle, PencilRuler, Sparkles } from 'lucide-react';
+import { LayoutList, LoaderCircle, PencilRuler, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { STYLES, type GenerateOptions, type StyleId } from '../core/generate';
 import { vehiclesByModel, type VehicleProfile } from '../core/vehicles';
@@ -13,11 +13,15 @@ interface Props {
   state: AnalysisState;
   vehicle: VehicleProfile;
   onVehicle: (id: string) => void;
+  /** Start with an empty arrangement: the user places the parts. */
+  onArrange: () => void;
+  /** Find the parts in the song and generate the whole show. */
   onGenerate: (options: GenerateOptions) => void;
+  /** Draw every light by hand, in Manual view. */
   onDismiss: () => void;
 }
 
-export function QuickStart({ title, state, vehicle, onVehicle, onGenerate, onDismiss }: Props) {
+export function QuickStart({ title, state, vehicle, onVehicle, onArrange, onGenerate, onDismiss }: Props) {
   const [options, setOptions] = useState<GenerateOptions>(loadOptions);
   const update = (change: Partial<GenerateOptions>) => {
     const next = { ...options, ...change };
@@ -34,7 +38,7 @@ export function QuickStart({ title, state, vehicle, onVehicle, onGenerate, onDis
         <Sparkles size={20} />
       </span>
       <h2>Let’s build a show for “{title}”</h2>
-      <p className="muted">The lights follow the kick, snare and melody; the big moves land on the drop. You can change anything afterwards.</p>
+      <p className="muted">Pick your car and a style. Then lay the song out in parts (intro, verse, build, drop…) and each one is choreographed to its kick, snare and melody.</p>
 
       <label className="quickstart-field">
         <span className="quickstart-label">Your car</span>
@@ -70,10 +74,13 @@ export function QuickStart({ title, state, vehicle, onVehicle, onGenerate, onDis
         </label>
       )}
 
-      <button className="primary large" disabled={!ready} onClick={() => onGenerate(options)}>
+      <button className="primary large quickstart-arrange" onClick={onArrange}>
+        <LayoutList size={16} /> Arrange it myself
+      </button>
+      <button className="large quickstart-suggest" disabled={!ready} onClick={() => onGenerate(options)}>
         {ready ? (
           <>
-            <Sparkles size={16} /> Generate my show
+            <Sparkles size={16} /> Suggest the parts and generate it for me
           </>
         ) : failed ? (
           'Couldn’t read this song'
@@ -85,7 +92,7 @@ export function QuickStart({ title, state, vehicle, onVehicle, onGenerate, onDis
       </button>
       {failed && <p className="error-text">{state.error}. You can still build the show by hand.</p>}
       <button className="link quiet" onClick={onDismiss}>
-        <PencilRuler size={13} /> I’ll build it by hand
+        <PencilRuler size={13} /> I’ll draw every light by hand
       </button>
     </div>
   );

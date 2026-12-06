@@ -380,6 +380,12 @@ export function SongSearchDialog({
                 </button>
               )}
             </div>
+            <div className="song-or-file">
+              <span className="muted">Already have the song on this computer?</span>
+              <button disabled={busy} onClick={() => fileInput.current?.click()}>
+                <FolderOpen size={15} /> Choose a file…
+              </button>
+            </div>
 
             <div className="song-results">
               {results.length > 0 ? (
@@ -427,7 +433,7 @@ export function SongSearchDialog({
                         {failures.some((f) => f.reason === 'blocked')
                           ? 'An ad or content blocker, a privacy extension or a network filter (work, school, Pi-hole) is likely blocking these sites. Allow them for this page, or '
                           : 'Check your connection, or '}
-                        drop your song file here to start without searching.
+                        choose a song file above to start without searching.
                       </p>
                       <button
                         className="song-retry"
@@ -458,7 +464,7 @@ export function SongSearchDialog({
                         Search by title or artist and listen to a preview. Then add your own copy of the track for a full-length show, or
                         use the 30-second clip.
                       </p>
-                      <p className="muted small">Already have the file? Drop it here to skip the search.</p>
+                      <p className="muted small">Or skip the search: choose a file above, or drop one anywhere.</p>
                     </>
                   )}
                 </div>

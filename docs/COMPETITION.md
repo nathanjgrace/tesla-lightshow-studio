@@ -28,7 +28,7 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 5. **Respect for xLights users.** Tesla's xLights hotkeys (F, E/D/C, W/S/X, Q/A/Z) work the same way.
 7. **Every channel explained on your car.** Hover a channel name for a close-up of the exact lamp segment (or door) it drives on the chosen model, plus how that car treats it. Users of other tools complain they can't tell what controls do.
 6. **The best-looking preview.** Tesla's own textured 3D models, wired light by light from Tesla's xLights layout: the Model S and Cybertruck as Tesla made them (including every Cybertruck light bar LED), and detailed community models of the Model X, both Model 3s and both Model Ys (including the 2025 light bars), each with interiors and working doors. The car sits in a wet parking lot that reflects the show, in the paint it was sold in. Competitors use generic or stylized models.
-8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song, press one button, and the show plays; export comes with the USB steps. No account, no install, no paywall in the way.
+8. **Minutes from a song to the car, with nothing to learn.** The first screen is one search box next to a car already dancing. Pick a song (search by name, or browse to a file), then either lay it out in parts yourself or press one button to have the parts suggested and the show generated; export comes with the USB steps. No account, no install, no paywall in the way.
 9. **Your shows stay with you.** Every show is saved in the browser as you work (music included) and listed on the start screen: rename, duplicate, delete, reopen. Nothing is uploaded.
 
 10. **Direct the show without drawing it.** In Auto view the song is a strip of parts (intro, verse, build, drop, bridge and eight more). Drag a part onto the music, stretch it, pick another take: the lights for that part are regenerated and everything else stays as it was. Lock the parts you love and regenerate the rest. Rivals offer one "generate" button and a full manual editor, with nothing in between. (December 2026: some now detect sections internally, but none puts them in the user's hands; see the end.)
@@ -47,7 +47,7 @@ Sources: [That Lightshow](https://thatteslalightshow.com/), [Light Show Creator]
 | Beat grid snapping | ✅ beat and bar lines, section labels, snapping to beat subdivisions |
 | Many audio formats (That Lightshow takes MP3, WAV, M4A, AAC, OGG, FLAC) | ✅ same set plus Opus; always exported as 44.1 kHz WAV |
 | Drag a song onto the page to start | ✅ |
-| Guided first run | ✅ start screen with a live demo on the 3D car, one card to pick the car and style, then the show plays itself |
+| Guided first run | ✅ start screen with a live demo on the 3D car, one card to pick the car and style, then "Arrange it myself" (an empty parts bar to fill) or "Suggest the parts and generate it for me". Nothing plays until the user presses play |
 | A saved library of your own shows | ✅ kept in the browser, no account (rivals need a login) |
 | Copy a pattern along the beat | ✅ Repeat (R): the selection again every beat, bar or several |
 | Full-screen preview | ✅ Watch (T) hides the editor |
