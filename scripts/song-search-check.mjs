@@ -93,12 +93,25 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   page.on('pageerror', (e) => check(false, `page error: ${e.message}`));
   page.on('requestfailed', (r) => /deezer|dzcdn/.test(r.url()) && log(`request failed: ${r.url().slice(0, 160)} ${r.failure()?.errorText}`, true));
   page.on('response', (r) => /deezer|dzcdn/.test(r.url()) && log(`response ${r.status()} ${r.url().slice(0, 160)}`, r.status() >= 400));
-  await page.goto(SITE);
-  await page.waitForSelector('.topbar');
-  await page.keyboard.press('Control+k');
-  await page.waitForSelector('[role="combobox"]');
-  await page.keyboard.type(QUERY);
-  await page.waitForSelector('[role="option"]', { timeout: 20000 });
+  // The catalogs sometimes throttle a runner that has just made a dozen searches: try a few times before calling it a failure.
+  let found = false;
+  for (let attempt = 1; attempt <= 3 && !found; attempt++) {
+    await page.goto(SITE);
+    await page.waitForSelector('.topbar');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('[role="combobox"]');
+    await page.keyboard.type(QUERY);
+    found = await page.waitForSelector('[role="option"]', { timeout: 25000 }).then(() => true, () => false);
+    if (!found) {
+      log(`no results on attempt ${attempt}: ${((await page.textContent('.song-results').catch(() => '')) ?? '').trim().slice(0, 200)}`);
+      await page.waitForTimeout(20000);
+    }
+  }
+  check(found, 'finds the song to make a clip from');
+  if (!found) {
+    await browser.close();
+    continue;
+  }
   await page.locator('[role="option"]').first().click();
   await page.click('button:has-text("Use the 30-second clip")');
   const closed = await page
