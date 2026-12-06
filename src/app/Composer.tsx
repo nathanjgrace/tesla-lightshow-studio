@@ -283,6 +283,9 @@ export function Composer(props: Props) {
     let hoverX: number | undefined;
     /** A part dragged from the palette is over the song: where it would start. */
     let partDropMs: number | undefined;
+    let partDropOn: 'playhead' | 'bar' | 'beat' | undefined;
+    /** The edge of a part being dragged: a line up through the music, to line it up by. */
+    let partGuide: { ms: number; on?: 'playhead' | 'bar' | 'beat' } | undefined;
 
     const d = () => data.current;
     const durationMs = () => d().show.frameCount * d().show.stepTimeMs;
@@ -791,6 +794,27 @@ export function Composer(props: Props) {
         }
         ctx.fillStyle = '#fff';
         ctx.fillRect(Math.round(px) - 1, RULER_H, 2, HEADER_H - RULER_H);
+        const text = `Starts at ${fineTime(partDropMs)}${partDropOn ? ON_LABEL[partDropOn] : ''}`;
+        ctx.font = '600 11px Inter Variable, system-ui, sans-serif';
+        const w = ctx.measureText(text).width + 14;
+        const lx = Math.max(LABEL_W + 2, Math.min(width - w - 4, px + 8));
+        ctx.fillStyle = '#fff';
+        roundRect(ctx, lx, RULER_H + 4, w, 20, 5);
+        ctx.fill();
+        ctx.fillStyle = '#0b0d10';
+        ctx.fillText(text, lx + 7, RULER_H + 18);
+      }
+
+      // A part's edge on the move: a line through the music and down the tracks, brighter when it sits on the playhead, a bar or a beat.
+      if (partGuide) {
+        const gx = Math.round(xOf(partGuide.ms));
+        if (gx >= LABEL_W) {
+          ctx.fillStyle = partGuide.on === 'playhead' ? '#ff5a5f' : partGuide.on ? '#ffffff' : 'rgba(255, 255, 255, 0.75)';
+          ctx.fillRect(gx - (partGuide.on ? 1 : 0), RULER_H, partGuide.on ? 2 : 1, HEADER_H - RULER_H);
+          ctx.globalAlpha = 0.3;
+          ctx.fillRect(gx, HEADER_H, 1, height - HEADER_H);
+          ctx.globalAlpha = 1;
+        }
       }
 
       if (hoverX !== undefined && !drag && hoverX >= LABEL_W) {
@@ -1032,16 +1056,35 @@ export function Composer(props: Props) {
       return clamp(Math.round(ms / step) * step);
     }
 
-    /** Parts start on bar lines (Alt: anywhere). */
-    function snapBar(ms: number, alt: boolean) {
-      const bars = d().analysis?.downbeats;
-      if (alt || !bars?.length) return snapMs(ms, true);
-      return bars.reduce((best, b) => (Math.abs(b - ms) < Math.abs(best - ms) ? b : best), bars[0]!);
+    /**
+     * Where a part's edge lands: anywhere, to the frame, with a gentle pull
+     * toward the playhead, bar lines and beats when the pointer is within a
+     * few pixels of one (Alt: no pull at all).
+     */
+    function snapPart(ms: number, alt: boolean): { ms: number; on?: 'playhead' | 'bar' | 'beat' } {
+      const free = snapMs(ms, true);
+      if (alt) return { ms: free };
+      const near = (t: number, px: number) => Math.abs(t - ms) * (view.pxPerSec / 1000) <= px;
+      const closest = (xs: number[] | undefined) => (xs?.length ? xs.reduce((best, b) => (Math.abs(b - ms) < Math.abs(best - ms) ? b : best), xs[0]!) : undefined);
+      const head = d().playback.timeMs();
+      if (!d().playback.isPlaying && near(head, 8)) return { ms: head, on: 'playhead' };
+      const bar = closest(d().analysis?.downbeats);
+      if (bar !== undefined && near(bar, 6)) return { ms: bar, on: 'bar' };
+      const beat = closest(d().analysis?.beats);
+      if (beat !== undefined && near(beat, 4)) return { ms: beat, on: 'beat' };
+      return { ms: free };
     }
-    const minPartMs = () => {
-      const bpm = d().analysis?.bpm ?? 0;
-      return bpm > 0 ? Math.max(1000, 240000 / bpm) : 2000;
-    };
+    /** A part dropped from the palette starts at the playhead while paused (Alt, or while playing: under the pointer). */
+    function dropAt(x: number, alt: boolean): { ms: number; on?: 'playhead' | 'bar' | 'beat' } | undefined {
+      if (x < LABEL_W) return undefined;
+      const clamp = (v: number) => Math.max(0, Math.min(durationMs() - 1, v));
+      if (!alt && !d().playback.isPlaying) return { ms: clamp(d().playback.timeMs()), on: 'playhead' };
+      const at = snapPart(clamp(msOf(x)), alt);
+      return { ...at, ms: clamp(at.ms) };
+    }
+    /** Time to the hundredth, for lining a part up. */
+    const fineTime = (ms: number) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(2).padStart(5, '0')}`;
+    const ON_LABEL = { playhead: ' · at the playhead', bar: ' · on a bar line', beat: ' · on a beat' } as const;
 
     const MIN_RANGE_MS = 1000;
 
@@ -1063,6 +1106,7 @@ export function Composer(props: Props) {
       drag = undefined;
       createPreview = undefined;
       dragLabel = undefined;
+      partGuide = undefined;
     }
 
     function startPinch() {
@@ -1219,8 +1263,11 @@ export function Composer(props: Props) {
       else if (drag.kind === 'partEdge') {
         if (Math.abs(x - drag.x0) > 3) drag.moved = true;
         if (!drag.moved) return;
-        const next = moveBoundary(drag.before, drag.index, snapBar(t, e.altKey), Math.min(minPartMs(), 1000));
-        dragLabel = { x, y: PARTS_Y, text: `${PARTS[next[drag.index]!.kind].label} from ${formatTime(next[drag.index]!.startMs)}` };
+        const to = snapPart(t, e.altKey);
+        const next = moveBoundary(drag.before, drag.index, to.ms, 250);
+        const at = next[drag.index]!.startMs;
+        partGuide = { ms: at, ...(to.on && at === to.ms ? { on: to.on } : {}) };
+        dragLabel = { x, y: PARTS_Y, text: `${PARTS[next[drag.index]!.kind].label} from ${fineTime(at)}${partGuide.on ? ON_LABEL[partGuide.on] : ''}` };
         d().onPartsChange?.(next, false);
         drawFrame();
       } else if (drag.kind === 'range') {
@@ -1324,6 +1371,7 @@ export function Composer(props: Props) {
       drag = undefined;
       createPreview = undefined;
       dragLabel = undefined;
+      partGuide = undefined;
       if (!current) return;
       const editor = d().editor;
       if (current.kind === 'pan') {
@@ -1418,9 +1466,10 @@ export function Composer(props: Props) {
       e.preventDefault();
       e.dataTransfer!.dropEffect = 'copy';
       const { x } = pointer(e);
-      const at = x >= LABEL_W ? snapBar(Math.max(0, Math.min(durationMs() - 1, msOf(x))), e.altKey) : undefined;
-      if (at !== partDropMs) {
-        partDropMs = at;
+      const at = dropAt(x, e.altKey);
+      if (at?.ms !== partDropMs) {
+        partDropMs = at?.ms;
+        partDropOn = at?.on;
         drawFrame();
       }
     }
@@ -1446,10 +1495,12 @@ export function Composer(props: Props) {
       const rect = cv.getBoundingClientRect();
       const x = clientX - rect.left;
       const inside = phase !== 'cancel' && x >= LABEL_W && x <= width && clientY >= rect.top && clientY <= rect.bottom;
-      const at = inside ? snapBar(Math.max(0, Math.min(durationMs() - 1, msOf(x))), false) : undefined;
+      const found = inside ? dropAt(x, false) : undefined;
+      const at = found?.ms;
       if (phase === 'move') {
         if (at !== partDropMs) {
           partDropMs = at;
+          partDropOn = found?.on;
           drawFrame();
         }
         return;

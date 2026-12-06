@@ -115,7 +115,7 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   await page.locator('[role="option"]').first().click();
   await page.click('button:has-text("Use the 30-second clip")');
   const closed = await page
-    .waitForSelector('.quickstart', { timeout: 30000 })
+    .waitForSelector('.quickstart, .toast', { timeout: 30000 })
     .then(() => true, () => false);
   check(closed, 'starts a show from the clip');
   if (!closed) log(`error shown: ${(await page.textContent('.song-file-error').catch(() => null)) ?? '(none)'}`, true);
@@ -124,13 +124,8 @@ for (const [engineName, engine] of [['Chromium', chromium], ['WebKit', webkit]])
   check((await page.textContent('.file-menu .menu-trigger'))?.includes('30 s clip') ?? false, 'top bar marks it as a clip');
   // And auto-generate a show for it.
   if (closed) {
-    // The card's button is disabled until the clip has been analysed.
-    const analyzed = await page
-      .waitForSelector('.quickstart-suggest:not([disabled])', { timeout: 60000 })
-      .then(() => true, () => false);
-    check(analyzed, 'analyzes the clip');
-    await page.click('.quickstart-suggest');
-    const toast = await page.waitForSelector('.toast', { timeout: 15000 }).then((t) => t.textContent(), () => null);
+    // The show builds itself once the clip has been analysed.
+    const toast = await page.waitForSelector('.toast', { timeout: 75000 }).then((t) => t.textContent(), () => null);
     check(/[\d,]+ effects for the/.test(toast ?? ''), `auto-generates a show (“${toast?.trim().slice(0, 60)}”)`);
   }
   await browser.close();

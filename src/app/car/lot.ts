@@ -28,7 +28,7 @@ const f = (n: number) => n.toFixed(3);
 
 // Value noise and fbm shared by the asphalt and the mirror, so puddles line
 // up in both.
-const NOISE_GLSL = /* glsl */ `
+export const NOISE_GLSL = /* glsl */ `
   float st_hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);

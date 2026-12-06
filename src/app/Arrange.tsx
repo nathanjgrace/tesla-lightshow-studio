@@ -101,7 +101,7 @@ export function PartPalette({ disabled, onPlace }: PaletteProps) {
               if (dragged.current) dragged.current = false;
               else onPlace(kind);
             }}
-            data-tip={`${PARTS[kind].hint}. Drag onto the song, or click to start one at the playhead`}
+            data-tip={`${PARTS[kind].hint}. Drag onto the song or click: it starts at the playhead (Alt-drag: where you drop it)`}
           >
             <span className="part-dot" />
             {PARTS[kind].label}

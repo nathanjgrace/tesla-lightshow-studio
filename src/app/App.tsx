@@ -734,7 +734,7 @@ export function App() {
       if (!parts) return;
       const bars = song?.downbeats ?? [];
       const nearest = (t: number) => (bars.length ? bars.reduce((best, b) => (Math.abs(b - t) < Math.abs(best - t) ? b : best), bars[0]!) : t);
-      const placed = placePart(parts, kind, atMs, { ...(snap ? { snap: nearest } : {}), minMs: Math.max(1000, barMs), buildMs: barMs * 4 });
+      const placed = placePart(parts, kind, atMs, { ...(snap ? { snap: nearest } : {}), minMs: snap ? Math.max(1000, barMs) : 250, buildMs: barMs * 4 });
       if (placed) changeParts(placed.parts);
     },
     [parts, song, barMs, changeParts],
@@ -968,6 +968,56 @@ export function App() {
   const inShows = !!doc && shows.some((s) => s.id === doc.id);
   const quickStart = !!doc && !!doc.audio && !!editor.project && editor.project.effects.length === 0 && byHand !== doc.key && !editor.canUndo;
 
+  // The play controls: in the top bar, or right above the timeline when the car sits on top of it.
+  const stacked = layout === 'stack' && !theater;
+  const transport = (
+          <div className={`transport${stacked ? '' : ' tb-center'}`}>
+            <button className="round" onClick={() => playback.seek(0)} data-tip="Back to the start (Home)" aria-label="Back to the start">
+              <SkipBack size={16} />
+            </button>
+            <button className="round play" onClick={() => playback.toggle()} disabled={!show} data-tip={playing ? 'Pause (Space)' : 'Play (Space)'} aria-label={playing ? 'Pause' : 'Play'}>
+              {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+            </button>
+            <span className="time">
+              <span ref={timeRef}>0:00.0</span>
+              <span className="time-total"> / {formatTime(durationMs)}</span>
+            </span>
+            <button
+              className={`round${looping ? ' on' : ''}`}
+              onClick={() => setLooping((l) => !l)}
+              aria-pressed={looping}
+              data-tip={looping ? 'Looping the export range (L)' : 'Loop the export range (L)'}
+              aria-label="Loop the export range"
+            >
+              <Repeat size={15} />
+            </button>
+            <button
+              className={`round speed${rate !== 1 ? ' on' : ''}`}
+              onClick={() => playback.setRate(rate === 1 ? 0.5 : rate === 0.5 ? 0.25 : 1)}
+              data-tip="Speed: full, half or quarter, for checking timing"
+              aria-label={`Playback speed ${rate}×`}
+            >
+              {rate === 1 ? '1×' : rate === 0.5 ? '½×' : '¼×'}
+            </button>
+            <button className={`round${muted ? ' on' : ''}`} onClick={() => playback.setMuted(!muted)} aria-pressed={muted} data-tip={muted ? 'Unmute' : 'Mute'} aria-label="Mute">
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+            <Shortcuts hasBeats={!!song?.beats.length} openSignal={shortcutsSignal} />
+          </div>
+  );
+  useEffect(() => {
+    if (timeRef.current) timeRef.current.textContent = formatTime(playback.timeMs());
+  }, [stacked, home, playback]);
+
+  // A new song: the parts are found and the show generated without being asked.
+  const [autoBuilt, setAutoBuilt] = useState<string>();
+  const building = quickStart && autoBuilt !== doc?.key;
+  useEffect(() => {
+    if (!building || !doc || !parts || analysis.status !== 'ready') return;
+    setAutoBuilt(doc.key);
+    generate(loadOptions(), true);
+  }, [building, doc, parts, analysis.status, generate]);
+
   async function removeShow(target: ShowMeta | undefined) {
     const id = target?.id ?? doc?.id;
     if (!id) return;
@@ -1117,41 +1167,7 @@ export function App() {
           )}
         </div>
 
-        {!home && (
-          <div className="tb-center transport">
-            <button className="round" onClick={() => playback.seek(0)} data-tip="Back to the start (Home)" aria-label="Back to the start">
-              <SkipBack size={16} />
-            </button>
-            <button className="round play" onClick={() => playback.toggle()} disabled={!show} data-tip={playing ? 'Pause (Space)' : 'Play (Space)'} aria-label={playing ? 'Pause' : 'Play'}>
-              {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
-            </button>
-            <span className="time">
-              <span ref={timeRef}>0:00.0</span>
-              <span className="time-total"> / {formatTime(durationMs)}</span>
-            </span>
-            <button
-              className={`round${looping ? ' on' : ''}`}
-              onClick={() => setLooping((l) => !l)}
-              aria-pressed={looping}
-              data-tip={looping ? 'Looping the export range (L)' : 'Loop the export range (L)'}
-              aria-label="Loop the export range"
-            >
-              <Repeat size={15} />
-            </button>
-            <button
-              className={`round speed${rate !== 1 ? ' on' : ''}`}
-              onClick={() => playback.setRate(rate === 1 ? 0.5 : rate === 0.5 ? 0.25 : 1)}
-              data-tip="Speed: full, half or quarter, for checking timing"
-              aria-label={`Playback speed ${rate}×`}
-            >
-              {rate === 1 ? '1×' : rate === 0.5 ? '½×' : '¼×'}
-            </button>
-            <button className={`round${muted ? ' on' : ''}`} onClick={() => playback.setMuted(!muted)} aria-pressed={muted} data-tip={muted ? 'Unmute' : 'Mute'} aria-label="Mute">
-              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-            </button>
-            <Shortcuts hasBeats={!!song?.beats.length} openSignal={shortcutsSignal} />
-          </div>
-        )}
+        {!home && !stacked && transport}
 
         <div className="tb-right">
           {show && doc && (
@@ -1260,6 +1276,7 @@ export function App() {
             />
           ) : show && sim && doc ? (
             <>
+              {stacked && <div className="transport-row">{transport}</div>}
               <ComposerBar
                 editor={editor}
                 lead={
@@ -1273,7 +1290,7 @@ export function App() {
                     }
                     hasEffects={editor.project?.effects.some((e) => e.endMs > range.startMs && e.startMs < range.endMs) ?? false}
                     onGenerate={generate}
-                    openSignal={quickStart ? 0 : generateSignal}
+                    openSignal={building ? 0 : generateSignal}
                     generated={builtOn === doc.key}
                   />
                 }
@@ -1317,7 +1334,7 @@ export function App() {
                 }
                 simple={view === 'simple'}
                 viewToggle={<ViewToggle view={view} onChange={changeView} />}
-                palette={<PartPalette disabled={!parts?.length} onPlace={(kind) => placeAt(kind, playback.timeMs(), true)} />}
+                palette={<PartPalette disabled={!parts?.length} onPlace={(kind) => placeAt(kind, playback.timeMs())} />}
                 toolsEnd={
                   <AutoUpdate
                     autoUpdate={autoUpdate}
@@ -1366,15 +1383,13 @@ export function App() {
                 onPartRefresh={(id) => refresh(id)}
                 onPartRemove={(id) => parts && changeParts(removePart(parts, id))}
               />
-              {quickStart && (
+              {building && (
                 <div className="quickstart-scrim">
                   <QuickStart
                     title={doc.song?.title ?? doc.title}
                     state={analysis}
-                    vehicle={vehicle}
-                    onVehicle={(id) => chooseVehicle(VEHICLES_BY_ID.get(id)!)}
+                    car={vehicle.name.replace(/ \d{4}.*/, '')}
                     onArrange={() => setByHand(doc.key)}
-                    onGenerate={(o) => generate(o, true)}
                     onDismiss={() => {
                       setByHand(doc.key);
                       changeView('detailed');

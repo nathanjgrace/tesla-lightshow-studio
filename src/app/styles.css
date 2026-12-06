@@ -617,6 +617,7 @@ button.export {
 }
 
 .camera-presets {
+  z-index: 5;
   position: absolute;
   right: 12px;
   bottom: 10px;
@@ -3570,41 +3571,6 @@ button.example {
   border-radius: 12px;
 }
 
-.quickstart-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: var(--space-1);
-}
-
-.quickstart-label {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.quickstart select {
-  height: 36px;
-  width: 100%;
-}
-
-.quickstart-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--fg-2);
-  cursor: pointer;
-}
-
-.quickstart-check input {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  accent-color: var(--accent);
-}
-
 .quickstart button.large {
   margin-top: var(--space-2);
 }
@@ -4492,12 +4458,6 @@ button.part-lock.on {
   flex: none;
 }
 
-/* The first card: arranging is the main way in, a suggestion the other. */
-.quickstart .quickstart-suggest {
-  justify-content: center;
-  margin-top: -2px;
-}
-
 /* Auto view: the palette is what you build with, so its chips are a size up. */
 .inspector.simple button.part-chip {
   height: 30px;
@@ -4517,4 +4477,30 @@ button.part-lock.on {
   padding-top: 7px;
   color: var(--fg-2);
   font-weight: 550;
+}
+
+/* Top-and-bottom layout: the play controls sit with the song, above the timeline. */
+.transport-row {
+  display: flex;
+  justify-content: center;
+  padding: 6px 10px 0;
+  background: var(--surface);
+}
+
+.transport-row .transport {
+  background: var(--surface-2, var(--surface));
+}
+
+/* The scene picker sits at the bottom of the car view, so its list opens upward. */
+.scene-menu .menu-panel {
+  top: auto;
+  bottom: calc(100% + 8px);
+  min-width: 230px;
+}
+
+.camera-presets .scene-menu .menu-trigger {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }

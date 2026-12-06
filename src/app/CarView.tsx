@@ -1,14 +1,16 @@
-import { Maximize2, Minimize2, Rotate3d } from 'lucide-react';
+import { Maximize2, Minimize2, Mountain, Rotate3d } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Simulation } from '../core/simulate';
 import type { VehicleProfile } from '../core/vehicles';
 import { CAMERA_PRESETS, CarScene } from './car/CarScene';
+import { isStageId, STAGES, type StageId } from './car/stages';
+import { Menu } from './Menu';
 import { glbFileFor, loadGlbAsset, type GlbAsset } from './car/glbAssets';
 import { loadTeslaAsset, teslaMeshFor, type TeslaAsset, type TeslaMeshModel } from './car/teslaAssets';
 import type { CarLook } from './carLook';
 import { LightMap } from './LightMap';
 import type { Playback } from './playback';
-import { store, storedFlag } from './storage';
+import { store, stored, storedFlag } from './storage';
 
 
 type ModelState = { model: string; progress: number; asset?: TeslaAsset | GlbAsset; failed?: boolean };
@@ -34,6 +36,16 @@ export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, 
   const [error, setError] = useState<string>();
   const [spin, setSpin] = useState(() => storedFlag('autoRotate', true));
 
+  const [stage, setStage] = useState<StageId>(() => {
+    const saved = stored('scene');
+    return isStageId(saved) ? saved : 'lot';
+  });
+  useEffect(() => scene?.setStage(stage), [scene, stage]);
+  const chooseStage = (id: StageId) => {
+    setStage(id);
+    store('scene', id);
+  };
+
   useEffect(() => {
     scene?.setAutoRotate(spin || !!demo || !!theater);
   }, [scene, spin, demo, theater]);
@@ -56,7 +68,7 @@ export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, 
     const el = host.current!;
     let s: CarScene;
     try {
-      s = new CarScene(el);
+      s = new CarScene(el, stage);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;
@@ -140,6 +152,25 @@ export function CarView({ sim, vehicle, playback, look, onScene, demo, theater, 
       {demo && <span className="demo-tag">Demo show · no sound</span>}
       {!demo && !theater && <LightMap scene={scene} sim={sim} playback={playback} vehicle={vehicle} />}
       <div className="camera-presets" role="group" aria-label="Camera views">
+        {!demo && (
+          <>
+            <Menu
+              className="scene-menu"
+              plain
+              align="left"
+              ariaLabel="Scene"
+              tip="Where the car stands"
+              label={
+                <>
+                  <Mountain size={14} />
+                  {STAGES.find((s) => s.id === stage)!.name}
+                </>
+              }
+              sections={[{ label: 'Scene', items: STAGES.map((s) => ({ id: s.id, label: s.name, hint: s.hint, checked: s.id === stage, onSelect: () => chooseStage(s.id) })) }]}
+            />
+            <span className="preset-gap" />
+          </>
+        )}
         <button
           className={`icon-toggle${spin ? ' on' : ''}`}
           onClick={() => chooseSpin(!spin)}

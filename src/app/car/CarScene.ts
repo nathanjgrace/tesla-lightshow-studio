@@ -17,7 +17,7 @@ import type { TeslaAsset } from './teslaAssets';
 import { shadowTexture } from './kit';
 import type { GlbAsset } from './glbAssets';
 import { buildGlbBody } from './glbBody';
-import { buildLot, lotEnvironment, type Lot } from './lot';
+import { buildStage, type Stage, type StageId } from './stages';
 
 export interface Materials {
   paint: THREE.MeshPhysicalMaterial;
@@ -203,7 +203,14 @@ export class CarScene {
   private userMovedCamera = false;
   private size = { w: 0, h: 0 };
   private cameraTween: { from: THREE.Vector3; to: THREE.Vector3; start: number } | undefined;
-  private readonly lot: Lot;
+  private stage: Stage;
+  private stageId: StageId;
+  private readonly fill = new THREE.HemisphereLight('#fff', '#000', 1);
+  private readonly key = new THREE.DirectionalLight('#fff', 1);
+  /** Frames are drawn only while something is changing, and for a moment after. */
+  private renderUntil = 0;
+  private lastRender = 0;
+  private slowFrames = 0;
   private readonly timer = new THREE.Timer();
   private autoRotate = false;
   /** Current orbit speed (rad/s), eased toward the target so it starts and stops smoothly. */
@@ -224,18 +231,15 @@ export class CarScene {
     display: new THREE.MeshStandardMaterial({ color: '#000', emissive: '#000' }),
   };
 
-  constructor(private readonly container: HTMLElement) {
+  constructor(
+    private readonly container: HTMLElement,
+    stage: StageId = 'lot',
+  ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
-
-    this.scene.background = new THREE.Color('#0c1016');
-    this.scene.fog = new THREE.Fog('#0c1016', 22, 55);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(lotEnvironment(), 0.02).texture;
-    pmrem.dispose();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(this.target);
@@ -254,15 +258,10 @@ export class CarScene {
       this.updateAutoRotate();
     });
 
-    // Night: a soft sky fill and a high moon, enough to read the car's shape
-    // without competing with its lights. No low rim light: from the default
-    // views its highlight on glossy glass looked like a lamp.
-    this.scene.add(new THREE.HemisphereLight('#a3aec4', '#33353a', 2.1));
-    const moon = new THREE.DirectionalLight('#c9d4ff', 1.6);
-    moon.position.set(-4, 8, 5);
-    this.scene.add(moon);
-
-    this.lot = buildLot(this.scene);
+    this.scene.add(this.fill, this.key);
+    this.stageId = stage;
+    this.stage = buildStage(stage, this.scene);
+    this.applyStage();
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(6, 2.5),
       new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false }),
@@ -291,8 +290,14 @@ export class CarScene {
       const dt = Math.min(0.1, this.timer.getDelta());
       this.tickCamera();
       this.tickSpin(dt);
-      this.controls.update(dt);
+      if (this.controls.update(dt)) this.invalidate(150);
+      // Nothing moving and nothing changed: leave the last frame up (one a second, in case a texture arrived late).
+      const now = performance.now();
+      if (now >= this.renderUntil && now - this.lastRender < 1000) return;
+      const busy = now - this.lastRender < 100;
+      this.lastRender = now;
       this.composer.render();
+      if (busy) this.watchSpeed(dt);
     };
     loop();
   }
@@ -304,6 +309,8 @@ export class CarScene {
   setBody(style: BodyStyle, asset?: TeslaAsset | GlbAsset): void {
     const key = JSON.stringify(style) + (asset ? `|${'kind' in asset ? asset.file : asset.model}` : '');
     if (key === this.bodyKey) return;
+    // Long enough for a new model's textures to reach the screen.
+    this.invalidate(2000);
     this.bodyKey = key;
     if (this.car) {
       this.scene.remove(this.car);
@@ -489,12 +496,62 @@ export class CarScene {
     // never push its container's layout around.
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.lot.setSize(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
+    this.stage.setSize(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
     this.bloom.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     // Until the user takes over, keep the whole car framed.
     if (!this.userMovedCamera && !this.cameraTween) this.camera.position.copy(this.presetPosition(CAMERA_PRESETS[0]!));
+    this.invalidate();
+  }
+
+  /** Asks for frames to be drawn for the next `ms`. */
+  invalidate(ms = 300): void {
+    this.renderUntil = Math.max(this.renderUntil, performance.now() + ms);
+  }
+
+  /** On a display this can't keep up with at full sharpness, draws fewer pixels rather than fewer frames. */
+  private watchSpeed(dt: number): void {
+    this.slowFrames = dt > 0.03 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 2);
+    const ratio = this.renderer.getPixelRatio();
+    if (this.slowFrames < 45 || ratio <= 1) return;
+    this.slowFrames = 0;
+    this.renderer.setPixelRatio(Math.max(1, ratio - 0.25));
+    this.resize();
+  }
+
+  /** Moves the car somewhere else. */
+  setStage(id: StageId): void {
+    if (id === this.stageId) return;
+    this.stageId = id;
+    this.stage.dispose();
+    this.stage = buildStage(id, this.scene);
+    this.applyStage();
+    this.stage.setSize(Math.max(1, this.size.w) * this.renderer.getPixelRatio(), Math.max(1, this.size.h) * this.renderer.getPixelRatio());
+    this.invalidate(1500);
+  }
+
+  private applyStage(): void {
+    const { horizon, fog, fill, key, environment } = this.stage.look;
+    this.scene.background = new THREE.Color(horizon);
+    this.scene.fog = new THREE.Fog(horizon, fog[0], fog[1]);
+    this.fill.color.set(fill[0]);
+    this.fill.groundColor.set(fill[1]);
+    this.fill.intensity = fill[2];
+    this.key.color.set(key[0]);
+    this.key.intensity = key[1];
+    this.key.position.set(...key[2]);
+    this.scene.environment?.dispose();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const env = environment();
+    this.scene.environment = pmrem.fromScene(env, 0.02).texture;
+    env.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        for (const mat of [o.material].flat()) (mat as THREE.Material).dispose();
+      }
+    });
+    pmrem.dispose();
   }
 
   setSimulation(sim: Simulation | undefined): void {
@@ -510,6 +567,7 @@ export class CarScene {
   }
 
   setReflections(on: boolean): void {
+    this.invalidate();
     this.reflections = on;
     const f = REFLECTIONS[on ? 'on' : 'off'];
     this.scene.environmentIntensity = f.environment;
@@ -521,6 +579,7 @@ export class CarScene {
 
   /** Chrome or black trim, and the wheel color, on models whose parts can be told apart. */
   setTrim(choice: TrimChoice): void {
+    this.invalidate();
     this.trim = choice;
     this.applyPaint();
   }
@@ -537,6 +596,7 @@ export class CarScene {
   }
 
   private applyPaint(): void {
+    this.invalidate();
     const hex = this.paint?.hex ?? this.bounds.paint ?? DEFAULT_PAINT;
     const params = { ...PAINT_FINISHES[this.paint?.finish ?? 'pearl'] };
     if (this.reflections) {
@@ -616,6 +676,7 @@ export class CarScene {
       this.spin = 0;
       return;
     }
+    this.invalidate();
     const offset = this.camera.position.clone().sub(this.controls.target);
     offset.applyAxisAngle(UP, this.spin * dt);
     this.camera.position.copy(this.controls.target).add(offset);
@@ -629,7 +690,7 @@ export class CarScene {
 
   dispose(): void {
     cancelAnimationFrame(this.raf);
-    this.lot.dispose();
+    this.stage.dispose();
     this.timer.dispose();
     this.controls.dispose();
     this.renderer.dispose();
@@ -664,6 +725,7 @@ export class CarScene {
 
   private tickCamera(): void {
     if (!this.cameraTween) return;
+    this.invalidate();
     const t = Math.min(1, (performance.now() - this.cameraTween.start) / 700);
     const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
     this.camera.position.lerpVectors(this.cameraTween.from, this.cameraTween.to, e);
@@ -676,6 +738,7 @@ export class CarScene {
   }
 
   private applyFrame(): void {
+    this.invalidate();
     for (const part of this.lights) {
       let level = 0;
       for (const id of part.ids) level = Math.max(level, this.level(id));
